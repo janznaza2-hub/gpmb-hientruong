@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GPMB">
+<meta name="theme-color" content="#1e1b3a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>GPMB Hiện trường</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="row1">
+    <button id="bMenu" class="ic" aria-label="Menu">&#9776;</button>
+    <div class="ttl"><b id="pkgName">GPMB Hiện trường</b><small id="pkgSub">Chưa có dữ liệu</small></div>
+    <button id="bBase" class="ic" aria-label="Nền bản đồ">&#128506;</button>
+  </div>
+  <div id="chips"></div>
+  <div class="search"><input id="q" type="search" placeholder="Tìm thửa, tờ/thửa hoặc tên chủ…" autocomplete="off"><div id="res"></div></div>
+</header>
+
+<canvas id="map"></canvas>
+<div id="attr"></div>
+
+<div id="fab">
+  <button id="bLoc" class="fb" aria-label="Vị trí của tôi">&#9737;</button>
+  <button id="bFit" class="fb" aria-label="Xem toàn bộ">&#9974;</button>
+  <button id="bPin" class="fb red" aria-label="Ghim vướng mắc">&#9873;</button>
+</div>
+
+<section id="sheet" class="hide">
+  <div class="grab" id="sClose"></div>
+  <div id="sBody"></div>
+</section>
+
+<div id="menu" class="hide">
+  <div class="mbox">
+    <h3>GPMB Hiện trường</h3>
+    <button id="mLoad">Nạp gói dữ liệu từ máy tính…</button>
+    <button id="mUrl">Nạp gói từ đường dẫn (link)…</button>
+    <button id="mSend" class="pri">Gửi kết quả về máy tính</button>
+    <button id="mPins">Danh sách điểm vướng mắc</button>
+    <button id="mDemo">Dữ liệu mẫu để thử</button>
+    <button id="mClear" class="warn">Xóa toàn bộ dữ liệu trên máy</button>
+    <button id="mClose">Đóng</button>
+    <p id="mInfo"></p>
+    <input id="fLoad" type="file" accept=".json,.gpmb,application/json" hidden>
+  </div>
+</div>
+
+<div id="dlg" class="hide"><div class="mbox" id="dBody"></div></div>
+<div id="toast"></div>
+<input id="fPhoto" type="file" accept="image/*" capture="environment" hidden>
+<script src="app.js"></script>
+</body>
+</html>
