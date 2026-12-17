@@ -43,7 +43,7 @@ function photoDel(id) { return tx('photos', 'readwrite', function (s) { return s
 function photoClear() { memPhotos = []; return tx('photos', 'readwrite', function (s) { return s.clear(); }).catch(function () { }); }
 
 // ---------------------------------------------------------------- trạng thái
-var pkg = null, edits = {}, pins = [], shapes = [], tomb = [], sel = null, selPin = null, selShape = null, tool = null, filt = [true, true, true, true, true];
+var pkg = null, edits = {}, pins = [], shapes = [], splits = [], tomb = [], sel = null, selPin = null, selShape = null, tool = null, filt = [true, true, true, true, true];
 var dirtySeq = 0;
 var opts = { photoLoc: false, photoStamp: false, snap: true };
 try { var _o = JSON.parse(localStorage.getItem('gpmb.opts') || 'null'); if (_o) for (var _k in _o) opts[_k] = _o[_k]; } catch (e) { }
@@ -56,6 +56,9 @@ var me = null, watchId = null;
 
 function stOf(p) { var e = edits[p.id]; return e && e.status != null ? e.status : (p.status | 0); }
 function noteOf(p) { var e = edits[p.id]; return e && e.note != null ? e.note : (p.note || ''); }
+function ownerOf(p) { var e = edits[p.id]; return e && e.owner != null ? e.owner : (p.owner || ''); }
+function stripE(e) { return { status: e.status, note: e.note, owner: e.owner, phone: e.phone, cccd: e.cccd, addr: e.addr, time: e.time }; }
+function rekey(p) { var e = edits[p.id] || {}; p.key = norm(p.id + ' ' + p.to + ' ' + p.thua + ' ' + ownerOf(p) + ' ' + p.loai + ' ' + (e.phone || '')); }
 
 function prep(p) {
   var r = p.ring || [], n = r.length; if (n && r[0][0] === r[n - 1][0] && r[0][1] === r[n - 1][1]) n--;
@@ -68,7 +71,7 @@ function prep(p) {
   p.pts = a; p.bb = [x0, y0, x1, y1];
   p.c = Math.abs(A) > 1e-6 ? [x0 + cxs / (3 * A), y0 + cys / (3 * A)] : [(x0 + x1) / 2, (y0 + y1) / 2];
   var inside = pip(p, p.c[0], p.c[1]); if (!inside) p.c = [(x0 + x1) / 2, (y0 + y1) / 2];
-  p.key = norm(p.id + ' ' + p.to + ' ' + p.thua + ' ' + p.owner + ' ' + p.loai);
+  rekey(p);
 }
 function pip(p, x, y) {
   var a = p.pts, n = a.length / 2, c = false;
@@ -80,8 +83,8 @@ function pip(p, x, y) {
 }
 function setPkg(p) {
   pkg = p; byId = {};
-  (pkg.parcels || []).forEach(function (q) { q.id = String(q.id); prep(q); byId[q.id] = q; });
-  pkg.parcelsOk = (pkg.parcels || []).filter(function (q) { return q.pts.length >= 6; }); pkg.parcels = pkg.parcelsOk;
+  (pkg.parcels || []).forEach(function (q) { q.id = String(q.id); prep(q); });
+  pkg.all = (pkg.parcels || []).filter(function (q) { return q.pts.length >= 6; }); applySplits(true);
   (pkg.ranh || []).forEach(function (rg, i) { var a = []; rg.forEach(function (pt) { a.push(merc(pt[0], pt[1])); }); pkg.ranh[i] = { pts: a }; });
   $('pkgName').textContent = pkg.name || 'Gói dữ liệu';
   sel = null; hideSheet(); chips(); fit(); header();
@@ -110,9 +113,9 @@ function X(x) { return (x - view.cx) * view.s + W / 2; }
 function Y(y) { return H / 2 - (y - view.cy) * view.s; }
 function wx(px) { return (px - W / 2) / view.s + view.cx; }
 function wy(py) { return view.cy - (py - H / 2) / view.s; }
-function zoomBox(x0, y0, x1, y1, k) {
+function zoomBox(x0, y0, x1, y1, k, up) {
   var w = Math.max(x1 - x0, 8), h = Math.max(y1 - y0, 8);
-  view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2; view.s = Math.min(W / w, (H * 0.55) / h) * (k || 0.9); draw();
+  view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2; view.s = Math.min(W / w, (H * (up ? 0.26 : 0.55)) / h) * (k || 0.9); if (up) view.cy -= 0.22 * H / view.s; draw();
 }
 function fit() {
   if (!pkg || !pkg.parcels.length) { view = { cx: merc(106.06, 21.18)[0], cy: merc(106.06, 21.18)[1], s: 0.5 }; draw(); return; }
@@ -172,7 +175,7 @@ function draw() {
     var w = (p.bb[2] - p.bb[0]) * view.s, h = (p.bb[3] - p.bb[1]) * view.s, m = Math.min(w, h); if (m < 26 || cntL > 400) return; cntL++;
     var px = X(p.c[0]), py = Y(p.c[1]); g.font = 'bold 12px -apple-system,sans-serif'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fff';
     g.strokeText(p.thua || p.id, px, py); g.fillText(p.thua || p.id, px, py);
-    if (m > 70 && p.owner) { g.font = '11px -apple-system,sans-serif'; var o = p.owner.length > 22 ? p.owner.slice(0, 21) + '…' : p.owner; g.strokeText(o, px, py + 15); g.fillStyle = '#e5e7eb'; g.fillText(o, px, py + 15); }
+    var ow = ownerOf(p); if (m > 70 && ow) { g.font = '11px -apple-system,sans-serif'; var o = ow.length > 22 ? ow.slice(0, 21) + '…' : ow; g.strokeText(o, px, py + 15); g.fillStyle = '#e5e7eb'; g.fillText(o, px, py + 15); }
   });
   // ghim vướng mắc
   pins.forEach(function (q) {
@@ -209,11 +212,12 @@ function fa(v) { return v >= 10000 ? v.toLocaleString('vi-VN', { maximumFraction
 function toolStart(mode) {
   tool = { mode: mode, pts: [] }; sel = null; selPin = null; selShape = null; hideSheet(); $('mbar').classList.remove('hide'); document.body.classList.add('tl'); toolHud(); draw();
 }
-function toolStop() { tool = null; $('mbar').classList.add('hide'); document.body.classList.remove('tl'); draw(); }
+function toolStop() { tool = null; $('mbar').classList.add('hide'); document.body.classList.remove('tl', 'tsplit'); $('tSave').textContent = 'Lưu'; draw(); }
 function toolHud() {
   if (!tool) return; var n = tool.pts.length, t = '';
   Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.toggle('on', b.getAttribute('data-m') === tool.mode); });
-  if (!n) t = tool.mode === 'poly' ? 'Chạm lên bản đồ để chấm các đỉnh của vùng' : 'Chạm lên bản đồ để chấm các điểm của đường';
+  if (tool.mode === 'split') t = n < 2 ? 'Tách thửa <b>' + esc(tool.parcel.thua || tool.parcel.id) + '</b>: chạm ' + (n ? 'thêm điểm' : 'từ 2 điểm trở lên') + ' để vẽ đường cắt qua thửa (có thể kéo dài ra ngoài ranh), rồi bấm Tách' : 'Đường cắt dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm · bấm Tách';
+  else if (!n) t = tool.mode === 'poly' ? 'Chạm lên bản đồ để chấm các đỉnh của vùng' : 'Chạm lên bản đồ để chấm các điểm của đường';
   else if (tool.mode === 'poly') t = 'Chu vi <b>' + fm(lenOf(tool.pts, true)) + '</b>' + (n >= 3 ? ' · Diện tích <b>' + fa(areaOf(tool.pts)) + '</b>' : ' · cần thêm ' + (3 - n) + ' điểm');
   else t = 'Dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm';
   $('mHud').innerHTML = t;
@@ -231,7 +235,7 @@ function toolAdd(px, py) {
   tool.pts.push(unmerc(x, y)); toolHud(); draw();
 }
 function toolSave() {
-  if (!tool) return; var poly = tool.mode === 'poly', n = tool.pts.length;
+  if (!tool) return; if (tool.mode === 'split') { splitPreview(); return; } var poly = tool.mode === 'poly', n = tool.pts.length;
   if (n < (poly ? 3 : 2)) { toast('Chưa đủ điểm để lưu'); return; }
   dialog('<h3>Lưu ' + (poly ? 'vùng' : 'đường') + ' vừa vẽ</h3><p>' + (poly ? 'Chu vi ' + fm(lenOf(tool.pts, true)) + ' · Diện tích ' + fa(areaOf(tool.pts)) : 'Chiều dài ' + fm(lenOf(tool.pts, false))) + '</p><input id="shl" placeholder="Nhãn (ví dụ: Đường tạm, Ranh sửa…)" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px"><button id="shOk" class="pri">Lưu</button><button id="shNo">Hủy</button>');
   $('shNo').onclick = closeDlg;
@@ -260,6 +264,7 @@ function drawShapes() {
     var txt = (sh.label ? sh.label + ' · ' : '') + (poly ? fa(areaOf(sh.pts)) : fm(lenOf(sh.pts, false)));
     g.font = 'bold 12px -apple-system,sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#a5f3fc'; g.strokeText(txt, X(m[0]), Y(m[1]) - 8); g.fillText(txt, X(m[0]), Y(m[1]) - 8);
   });
+  if (tool && tool.parcel) { var qa = tool.parcel.pts; g.beginPath(); for (var qi = 0; qi < qa.length; qi += 2) { var qx = X(qa[qi]), qy = Y(qa[qi + 1]); if (qi) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath(); g.fillStyle = '#facc1530'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3; g.stroke(); }
   if (tool && tool.pts.length) {
     var poly2 = tool.mode === 'poly'; pathLL(tool.pts, poly2 && tool.pts.length > 2);
     if (poly2 && tool.pts.length > 2) { g.fillStyle = '#f9731633'; g.fill(); }
@@ -338,19 +343,24 @@ function tap(px, py) {
 
 // ---------------------------------------------------------------- bảng thông tin thửa
 function select(p, zoom) {
-  sel = p; selPin = null; if (zoom) zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.6); else draw(); showSheet();
+  sel = p; selPin = null; if (zoom) zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.8, true); else draw(); showSheet();
 }
 function hideSheet() { $('sheet').classList.add('hide'); document.body.classList.remove('sh'); }
 function openSheet() { $('sheet').classList.remove('hide'); document.body.classList.add('sh'); }
 $('sClose').onclick = function () { sel = null; selPin = null; hideSheet(); draw(); };
 function showSheet() {
-  var p = sel; if (!p) return; var s = stOf(p), h = '';
-  h += '<h2>Thửa ' + esc(p.thua || p.id) + (p.to ? ' · Tờ ' + esc(p.to) : '') + '</h2><div class="sub">' + esc(p.owner || '(chưa rõ chủ)') + '</div>';
-  h += '<div class="kv"><div><small>Loại đất</small>' + esc(p.loai || '-') + '</div><div><small>DT nhãn</small>' + f1(p.dtNhan) + ' m²</div>';
-  h += '<div><small>Thu hồi</small><b>' + f1(p.dtThuHoi) + ' m²</b></div><div><small>Còn lại</small>' + f1(p.dtConLai) + ' m²</div></div>';
+  var p = sel; if (!p) return; var s = stOf(p), h = '', e0 = edits[p.id] || {}, rl = ringLL(p), gA = rl.length > 2 ? areaOf(rl) : 0, gP = rl.length > 2 ? lenOf(rl, true) : 0, ap = p.split ? ' ≈' : '';
+  h += '<h2>Thửa ' + esc(p.thua || p.id) + (p.to ? ' · Tờ ' + esc(p.to) : '') + (p.split ? ' <small style="color:#fbbf24">(thửa tách)</small>' : '') + '</h2><div class="sub">' + esc(ownerOf(p) || '(chưa rõ chủ)') +
+       (e0.phone ? ' · <a href="tel:' + esc(e0.phone) + '" style="color:#93c5fd">' + esc(e0.phone) + '</a>' : '') + '</div>';
+  if (e0.cccd || e0.addr) h += '<div class="sub">' + (e0.cccd ? 'CCCD ' + esc(e0.cccd) : '') + (e0.cccd && e0.addr ? ' · ' : '') + esc(e0.addr || '') + '</div>';
+  h += '<div class="kv"><div><small>Loại đất</small>' + esc(p.loai || '-') + '</div><div><small>DT nhãn' + (p.split ? ' (tạm tính)' : '') + '</small>' + ap + f1(p.dtNhan) + ' m²</div>';
+  h += '<div><small>Thu hồi' + (p.split ? ' (tạm tính)' : '') + '</small><b>' + ap + f1(p.dtThuHoi) + ' m²</b></div><div><small>Còn lại</small>' + ap + f1(p.dtConLai) + ' m²</div>';
+  h += '<div><small>DT theo ranh trên bản đồ</small>' + f1(gA) + ' m²</div><div><small>Chu vi</small>' + f1(gP) + ' m</div></div>';
   h += '<div class="seg">' + ST.map(function (t, i) { return '<button data-s="' + i + '" class="' + (i === s ? 'on' : '') + '" style="background:' + COL[i] + (i === s ? '' : '55') + '">' + t + '</button>'; }).join('') + '</div>';
   h += '<textarea id="note" placeholder="Ghi chú hiện trường…">' + esc(noteOf(p)) + '</textarea>';
   h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button></div>';
+  h += '<div class="acts"><button id="aOwner">&#9998; Chủ hộ</button><button id="aSplit">&#9988; Tách thửa</button><button id="aMeasure">&#128207; Đo</button></div>';
+  if (p.split) h += '<div class="acts"><button id="aUnsplit" class="warn">Hoàn tác tách thửa</button></div>';
   h += '<div class="popt"><label><input type="checkbox" id="oLoc"' + (opts.photoLoc ? ' checked' : '') + '> Ghi vị trí GPS (tọa độ) của ảnh</label><label><input type="checkbox" id="oStamp"' + (opts.photoStamp ? ' checked' : '') + '> In chữ (thửa, giờ, tọa độ) lên ảnh</label></div>';
   h += '<div class="thumbs" id="thumbs"></div>';
   $('sBody').innerHTML = h; openSheet();
@@ -360,12 +370,16 @@ function showSheet() {
   $('oStamp').onchange = function () { opts.photoStamp = this.checked; saveOpts(); };
   $('aPhoto').onclick = function () { $('fPhoto').click(); };
   $('aPin').onclick = function () { pinDialog(p); };
+  $('aOwner').onclick = function () { ownerDialog(p); };
+  $('aSplit').onclick = function () { splitStart(p); };
+  $('aMeasure').onclick = function () { zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.6); toolStart('line'); };
+  if (p.split) $('aUnsplit').onclick = function () { unsplit(p); };
   $('aGo').onclick = function () { var ll = unmerc(p.c[0], p.c[1]); window.open('https://maps.apple.com/?daddr=' + ll[1] + ',' + ll[0] + '&dirflg=d', '_blank'); };
   loadThumbs(p);
 }
 function loadThumbs(p) {
   photoAll().then(function (all) {
-    var mine = all.filter(function (x) { return x.parcel === p.id; }), t = $('thumbs'); if (!t || sel !== p) return; t.innerHTML = '';
+    var mine = all.filter(function (x) { return x.parcel === p.id || (p.anc || []).indexOf(x.parcel) >= 0; }), t = $('thumbs'); if (!t || sel !== p) return; t.innerHTML = '';
     mine.forEach(function (x) {
       var im = new Image(); im.className = x.loc ? 'geo' : ''; im.alt = '';
       if (x.data) im.src = x.data; else { im.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="86" height="64"><rect width="86" height="64" fill="#2a2650"/><text x="43" y="36" font-size="11" fill="#9aa0b8" text-anchor="middle">đang tải…</text></svg>'); fetchPhotoData(x).then(function () { if (sel === p) loadThumbs(p); }).catch(function () { }); }
@@ -383,7 +397,7 @@ function photoView(x, p) {
 }
 function setEdit(p, o) {
   var e = edits[p.id] || (edits[p.id] = {}); for (var k in o) e[k] = o[k]; e.time = stamp(); e._d = ++dirtySeq;
-  kvSet('edits', edits); chips(); draw(); schedulePush();
+  rekey(p); kvSet('edits', edits); chips(); draw(); schedulePush();
 }
 function showPin(q) {
   selPin = q; sel = null; draw();
@@ -393,6 +407,121 @@ function showPin(q) {
   $('pnote').onchange = function () { q.note = this.value; q._d = ++dirtySeq; kvSet('pins', pins); schedulePush(); toast('Đã lưu'); };
   $('pDel').onclick = function () { if (confirm('Xóa ghim này?')) { pins.splice(pins.indexOf(q), 1); tomb.push({ kind: 'pin', id: q.id }); kvSet('pins', pins); kvSet('tomb', tomb); schedulePush(); selPin = null; hideSheet(); header(); draw(); } };
   $('pZoom').onclick = function () { var m = merc(q.lon, q.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 2); draw(); };
+}
+
+// ---------------------------------------------------------------- thông tin chủ hộ
+var INP = 'padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px;width:100%;box-sizing:border-box;margin-bottom:8px';
+function ownerDialog(p) {
+  var e = edits[p.id] || {};
+  var h = '<h3>Chủ hộ · thửa ' + esc(p.thua || p.id) + '</h3>';
+  h += '<input id="owN" style="' + INP + '" placeholder="Họ tên chủ hộ / chủ sử dụng" value="' + esc(ownerOf(p)) + '" autocomplete="off">';
+  h += '<input id="owP" style="' + INP + '" placeholder="Số điện thoại" inputmode="tel" value="' + esc(e.phone || '') + '" autocomplete="off">';
+  h += '<input id="owC" style="' + INP + '" placeholder="Số CCCD / CMND" inputmode="numeric" value="' + esc(e.cccd || '') + '" autocomplete="off">';
+  h += '<input id="owA" style="' + INP + '" placeholder="Địa chỉ thường trú" value="' + esc(e.addr || '') + '" autocomplete="off">';
+  if (p.owner) h += '<p>Tên trong hồ sơ gốc: <b>' + esc(p.owner) + '</b></p>';
+  h += '<button id="owOk" class="pri">Lưu</button>' + (p.owner && e.owner != null && e.owner !== p.owner ? '<button id="owRs">Dùng lại tên gốc</button>' : '') + '<button id="owNo">Hủy</button>';
+  dialog(h); $('owNo').onclick = closeDlg;
+  $('owOk').onclick = function () {
+    var nm = $('owN').value.trim();
+    setEdit(p, { owner: nm === (p.owner || '') ? null : nm, phone: $('owP').value.trim(), cccd: $('owC').value.trim(), addr: $('owA').value.trim() });
+    closeDlg(); if (sel === p) showSheet(); toast('Đã lưu thông tin chủ hộ');
+  };
+  if ($('owRs')) $('owRs').onclick = function () { setEdit(p, { owner: null }); closeDlg(); if (sel === p) showSheet(); };
+}
+
+// ---------------------------------------------------------------- tách thửa (210 -> 210(1), 210(2))
+function ringLL(p) { var r = p.ring || []; return r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r; }
+function segInt(a, b, c, d) {
+  var r1x = b[0] - a[0], r1y = b[1] - a[1], r2x = d[0] - c[0], r2y = d[1] - c[1], den = r1x * r2y - r1y * r2x;
+  if (Math.abs(den) < 1e-12) return null;
+  var t = ((c[0] - a[0]) * r2y - (c[1] - a[1]) * r2x) / den, u = ((c[0] - a[0]) * r1y - (c[1] - a[1]) * r1x) / den;
+  if (t < 0 || t > 1 || u < 0 || u >= 1) return null; return [t, u];
+}
+function splitCalc(p, path) {   // path: các điểm [x,y] theo toạ độ Mercator; trả về { r1, r2 } (vòng toạ độ Mercator) hoặc { err }
+  var n = p.pts.length / 2, P = [], i, k; for (i = 0; i < n; i++) P.push([p.pts[2 * i], p.pts[2 * i + 1]]);
+  var L = Math.hypot(p.bb[2] - p.bb[0], p.bb[3] - p.bb[1]) * 2 + 10, q = path.slice();
+  function ext(a, b) { var dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [b[0] + dx / l * L, b[1] + dy / l * L]; }
+  if (pip(p, q[0][0], q[0][1])) q.unshift(ext(q[1], q[0]));
+  if (pip(p, q[q.length - 1][0], q[q.length - 1][1])) q.push(ext(q[q.length - 2], q[q.length - 1]));
+  var hits = [];
+  for (k = 0; k < q.length - 1; k++) for (i = 0; i < n; i++) {
+    var h = segInt(q[k], q[k + 1], P[i], P[(i + 1) % n]); if (!h) continue;
+    var x = q[k][0] + h[0] * (q[k + 1][0] - q[k][0]), y = q[k][1] + h[0] * (q[k + 1][1] - q[k][1]);
+    hits.push({ k: k, s: k + h[0], i: i, u: h[1], x: x, y: y });
+  }
+  hits.sort(function (a, b) { return a.s - b.s; });
+  var uq = []; hits.forEach(function (h) { if (!uq.length || Math.hypot(h.x - uq[uq.length - 1].x, h.y - uq[uq.length - 1].y) > 1e-6) uq.push(h); });
+  if (uq.length !== 2) return { err: uq.length < 2 ? 'Đường cắt chưa cắt qua hết thửa (mới ' + uq.length + ' giao điểm). Hãy vẽ lại, kéo dài hai đầu ra ngoài ranh thửa.' : 'Đường cắt cắt ranh thửa ' + uq.length + ' lần. Hãy vẽ lại sao cho chỉ cắt đúng 2 điểm.' };
+  var A = uq[0], B = uq[1], sA = A.i + A.u, sB = B.i + B.u, d = (((sB - sA) % n) + n) % n;
+  if (d < 1e-9 || n - d < 1e-9) return { err: 'Đường cắt trùng với ranh thửa. Hãy vẽ lại.' };
+  function walk(s0, len) { var a = []; for (var j = 0; j < n; j++) { var o = (((j - s0) % n) + n) % n; if (o > 1e-9 && o < len) a.push([o, P[j]]); } a.sort(function (x1, x2) { return x1[0] - x2[0]; }); return a.map(function (z) { return z[1]; }); }
+  var inner = q.slice(A.k + 1, B.k + 1), Ap = [A.x, A.y], Bp = [B.x, B.y];
+  var r1 = [Ap].concat(walk(sA, d), [Bp], inner.slice().reverse()), r2 = [Bp].concat(walk(sB, n - d), [Ap], inner);
+  return { r1: r1, r2: r2 };
+}
+function kidNames(p) {
+  var t = String(p.thua || p.id), m = /^(.*)\((\d+(?:\.\d+)*)\)$/.exec(t);
+  return m ? [m[1] + '(' + m[2] + '.1)', m[1] + '(' + m[2] + '.2)'] : [t + '(1)', t + '(2)'];
+}
+function splitStart(p) {
+  tool = { mode: 'split', pts: [], parcel: p }; sel = null; selPin = null; selShape = null; hideSheet();
+  $('mbar').classList.remove('hide'); document.body.classList.add('tl', 'tsplit'); $('tSave').textContent = 'Tách';
+  Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.remove('on'); });
+  toolHud(); zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.5);
+}
+function splitPreview() {
+  var p = tool.parcel, path = tool.pts.map(function (q) { return merc(q[0], q[1]); });
+  if (path.length < 2) { toast('Chấm ít nhất 2 điểm để vẽ đường cắt'); return; }
+  var r = splitCalc(p, path); if (r.err) { toast(r.err); return; }
+  var rings = [r.r1, r.r2].map(function (a) { return a.map(function (m) { return unmerc(m[0], m[1]); }); }), geo = rings.map(areaOf), tot = geo[0] + geo[1], names = kidNames(p);
+  if (geo[0] < 0.5 || geo[1] < 0.5) { toast('Có phần tách quá nhỏ (dưới 0,5 m²). Hãy vẽ lại đường cắt.'); return; }
+  var kids = rings.map(function (ring, i) {
+    var f = geo[i] / tot, rd = function (v) { return Math.round(v * f * 10) / 10; };
+    return { id: p.id + '#' + (i + 1), thua: names[i], ring: ring, geo: Math.round(geo[i] * 10) / 10, dtNhan: rd(p.dtNhan || 0), dtThuHoi: rd(p.dtThuHoi || 0), dtConLai: rd(p.dtConLai || 0), owner: ownerOf(p), status: stOf(p) };
+  });
+  var h = '<h3>Tách thửa ' + esc(p.thua || p.id) + '</h3><p>Diện tích theo ranh trên bản đồ: ' + f1(tot) + ' m²</p>';
+  kids.forEach(function (k) { h += '<div class="pinrow"><div><b>' + esc(k.thua) + '</b><small>DT theo ranh ' + f1(k.geo) + ' m² · DT nhãn tạm tính ' + f1(k.dtNhan) + ' m² (chia theo tỷ lệ diện tích)</small></div></div>'; });
+  h += '<p>Mỗi thửa mới giữ chủ, loại đất, trạng thái của thửa gốc và có ghi chú, ảnh, trạng thái riêng. Diện tích chính thức sẽ tính lại trên máy tính.</p><button id="spOk" class="pri">Xác nhận tách thành 2 thửa</button><button id="spRe">Vẽ lại đường cắt</button><button id="spNo">Hủy tách</button>';
+  dialog(h);
+  $('spNo').onclick = function () { closeDlg(); toolStop(); };
+  $('spRe').onclick = function () { closeDlg(); tool.pts = []; toolHud(); draw(); };
+  $('spOk').onclick = function () {
+    var e0 = edits[p.id], sp = { id: 'T' + Date.now() + Math.floor(Math.random() * 1000), parent: p.id, line: tool.pts.slice(), time: stamp(), kids: kids, _d: ++dirtySeq };
+    splits.push(sp);
+    if (e0 && (e0.phone || e0.cccd || e0.addr)) kids.forEach(function (k) { edits[k.id] = { phone: e0.phone, cccd: e0.cccd, addr: e0.addr, time: stamp(), _d: ++dirtySeq }; });
+    kvSet('splits', splits); kvSet('edits', edits); closeDlg(); toolStop(); applySplits(); chips(); header(); draw(); schedulePush();
+    toast('Đã tách thành ' + kids[0].thua + ' và ' + kids[1].thua); if (byId[kids[0].id]) select(byId[kids[0].id], false);
+  };
+}
+function applySplits(first) {
+  if (!pkg) return; var selId = sel ? sel.id : null, all = (pkg.all || []).slice(), hidden = {}; byId = {};
+  all.forEach(function (q) { byId[q.id] = q; });
+  var pend = splits.slice(), prog = true;
+  while (pend.length && prog) {
+    prog = false;
+    pend = pend.filter(function (s) {
+      var par = byId[s.parent]; if (!par) return true;
+      prog = true; if (hidden[par.id]) return false;   // thửa đã bị tách bởi bản ghi khác: bỏ qua bản ghi trùng
+      hidden[par.id] = 1;
+      (s.kids || []).forEach(function (k) {
+        var q = { id: k.id, to: par.to, thua: k.thua, loai: par.loai, owner: k.owner || par.owner, dtNhan: k.dtNhan, dtThuHoi: k.dtThuHoi, dtConLai: k.dtConLai, status: k.status | 0, note: '', ring: k.ring, split: true, parent: par.id, anc: [par.id].concat(par.anc || []) };
+        prep(q); byId[q.id] = q; all.push(q);
+      });
+      return false;
+    });
+  }
+  pkg.parcels = all.filter(function (q) { return !hidden[q.id]; });
+  sel = selId && byId[selId] && !hidden[selId] ? byId[selId] : null; if (!sel && selId && !first) hideSheet();
+}
+function removeSplit(s) {
+  var i = splits.indexOf(s); if (i < 0) return; splits.splice(i, 1); tomb.push({ kind: 'split', id: s.id });
+  (s.kids || []).forEach(function (k) { splits.filter(function (x) { return x.parent === k.id; }).forEach(removeSplit); });
+}
+function unsplit(p) {
+  var s = null; splits.forEach(function (x) { (x.kids || []).forEach(function (k) { if (k.id === p.id) s = x; }); }); if (!s) return;
+  if (!confirm('Hoàn tác việc tách thửa ' + (byId[s.parent] ? byId[s.parent].thua : '') + '? Hai thửa con (kể cả ghi chú, trạng thái riêng của chúng) sẽ mất và thửa gốc hiện lại.')) return;
+  var par = s.parent; removeSplit(s); kvSet('splits', splits); kvSet('tomb', tomb); applySplits(); chips(); header(); draw(); schedulePush();
+  if (byId[par]) select(byId[par], true); else hideSheet();
 }
 
 // ---------------------------------------------------------------- ảnh
@@ -463,7 +592,7 @@ $('q').addEventListener('input', function () {
   var k = norm(this.value).trim(), r = $('res'); r.innerHTML = ''; if (!k || !pkg) { r.style.display = 'none'; return; }
   var ks = k.split(/\s+/), found = pkg.parcels.filter(function (p) { return ks.every(function (t) { return p.key.indexOf(t) >= 0; }); }).slice(0, 12);
   if (!found.length) { r.innerHTML = '<div>Không tìm thấy</div>'; r.style.display = 'block'; return; }
-  found.forEach(function (p) { var d = document.createElement('div'); d.innerHTML = '<b>' + esc((p.to ? p.to + '/' : '') + (p.thua || p.id)) + '</b> · ' + esc(p.owner) + '<small>' + esc(p.loai) + ' · ' + ST[stOf(p)] + '</small>'; d.onclick = function () { r.style.display = 'none'; $('q').value = ''; $('q').blur(); select(p, true); }; r.appendChild(d); });
+  found.forEach(function (p) { var d = document.createElement('div'); d.innerHTML = '<b>' + esc((p.to ? p.to + '/' : '') + (p.thua || p.id)) + '</b> · ' + esc(ownerOf(p)) + '<small>' + esc(p.loai) + ' · ' + ST[stOf(p)] + '</small>'; d.onclick = function () { r.style.display = 'none'; $('q').value = ''; $('q').blur(); select(p, true); }; r.appendChild(d); });
   r.style.display = 'block';
 });
 
@@ -472,7 +601,7 @@ $('bMenu').onclick = function () { menuInfo(); $('menu').classList.remove('hide'
 $('mClose').onclick = function () { $('menu').classList.add('hide'); };
 $('menu').onclick = function (e) { if (e.target === this) this.classList.add('hide'); };
 function menuInfo() {
-  var ne = Object.keys(edits).length; $('mInfo').textContent = (pkg ? 'Gói: ' + (pkg.name || '') + ' · ' + pkg.parcels.length + ' thửa. ' : 'Chưa có gói. ') + 'Đã cập nhật ' + ne + ' thửa, ' + pins.length + ' ghim, ' + shapes.length + ' hình vẽ. ' + cloudText() + ' ' + (noDb ? ' (Máy không cho lưu lâu dài - dữ liệu mất khi đóng ứng dụng.)' : '');
+  var ne = Object.keys(edits).length; $('mInfo').textContent = (pkg ? 'Gói: ' + (pkg.name || '') + ' · ' + pkg.parcels.length + ' thửa. ' : 'Chưa có gói. ') + 'Đã cập nhật ' + ne + ' thửa, ' + pins.length + ' ghim, ' + shapes.length + ' hình vẽ, ' + splits.length + ' lần tách thửa. ' + cloudText() + ' ' + (noDb ? ' (Máy không cho lưu lâu dài - dữ liệu mất khi đóng ứng dụng.)' : '');
 }
 $('mLoad').onclick = function () { $('fLoad').click(); };
 $('fLoad').onchange = function () {
@@ -486,9 +615,9 @@ $('mUrl').onclick = function () {
 };
 function loadPackage(j) {
   if (!j || j.kind !== 'gpmb-package' || !Array.isArray(j.parcels)) throw new Error('không phải gói dữ liệu GPMB');
-  var had = Object.keys(edits).length + pins.length + shapes.length; var same = !pkg || pkg.name === j.name;   // chưa có gói nào: giữ các cập nhật đã nhận từ nhóm
+  var had = Object.keys(edits).length + pins.length + shapes.length + splits.length; var same = !pkg || pkg.name === j.name;   // chưa có gói nào: giữ các cập nhật đã nhận từ nhóm
   if (had && !same && !confirm('Máy đang có ' + had + ' cập nhật/ghim chưa gửi về. Nạp gói khác sẽ XÓA chúng. Tiếp tục?')) return;
-  if (!same) { edits = {}; pins = []; shapes = []; tomb = []; photoClear(); kvSet('edits', edits); kvSet('pins', pins); kvSet('shapes', shapes); kvSet('tomb', tomb); }
+  if (!same) { edits = {}; pins = []; shapes = []; splits = []; tomb = []; photoClear(); kvSet('edits', edits); kvSet('pins', pins); kvSet('shapes', shapes); kvSet('splits', splits); kvSet('tomb', tomb); }
   // trạng thái trong gói chỉ là mốc ban đầu; cập nhật đã làm trên máy được giữ nguyên khi nạp lại cùng gói
   // lưu bản gốc, vì setPkg sẽ biến đổi j (mảng toạ độ -> typed array)
   kvSet('pkg', JSON.parse(JSON.stringify(j))); setPkg(j); $('menu').classList.add('hide'); toast('Đã nạp ' + pkg.parcels.length + ' thửa');
@@ -496,7 +625,7 @@ function loadPackage(j) {
 $('mDemo').onclick = function () { loadPackage(demo()); };
 $('mClear').onclick = function () {
   if (!confirm('Xóa toàn bộ gói dữ liệu, cập nhật, ghim và ảnh trên máy này?')) return;
-  pkg = null; edits = {}; pins = []; shapes = []; tomb = []; sel = null; byId = {}; Promise.all([kvSet('pkg', null), kvSet('edits', {}), kvSet('pins', []), kvSet('shapes', []), kvSet('tomb', []), photoClear()]).then(function () { $('chips').innerHTML = ''; $('pkgName').textContent = 'GPMB Hiện trường'; hideSheet(); header(); fit(); $('menu').classList.add('hide'); toast('Đã xóa'); });
+  pkg = null; edits = {}; pins = []; shapes = []; splits = []; tomb = []; sel = null; byId = {}; Promise.all([kvSet('pkg', null), kvSet('edits', {}), kvSet('pins', []), kvSet('shapes', []), kvSet('splits', []), kvSet('tomb', []), photoClear()]).then(function () { $('chips').innerHTML = ''; $('pkgName').textContent = 'GPMB Hiện trường'; hideSheet(); header(); fit(); $('menu').classList.add('hide'); toast('Đã xóa'); });
 };
 $('mPins').onclick = function () {
   $('menu').classList.add('hide');
@@ -513,8 +642,8 @@ $('mSend').onclick = function () {
   }).then(function (ph) {
     var out = {
       v: 1, kind: 'gpmb-changes', pkg: pkg ? pkg.name : '', created: stamp(), device: (navigator.userAgent.match(/\(([^)]*)\)/) || [0, ''])[1],
-      edits: Object.keys(edits).map(function (k) { var e = edits[k]; return { id: k, status: e.status, note: e.note, time: e.time }; }),
-      pins: pins.map(strip), shapes: shapes.map(strip),
+      edits: Object.keys(edits).map(function (k) { var o = stripE(edits[k]); o.id = k; return o; }),
+      pins: pins.map(strip), shapes: shapes.map(strip), splits: splits.map(strip),
       photos: ph.filter(function (p) { return p.data; }).map(function (p) { return { parcel: p.parcel, time: p.time, name: p.name, data: p.data, loc: p.loc || null, by: p.by || '' }; })
     };
     var name = 'gpmb_ketqua_' + fileStamp() + '.json', blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
@@ -531,7 +660,7 @@ function sset() { try { localStorage.setItem('gpmb.sync', JSON.stringify(sync));
 function strip(o) { var c = {}; for (var k in o) if (k.charAt(0) !== '_') c[k] = o[k]; return c; }
 function safeProj(v) { return String(v || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40); }
 function pendingN() {
-  var n = tomb.length; Object.keys(edits).forEach(function (k) { if (edits[k]._d) n++; }); pins.forEach(function (q) { if (q._d) n++; }); shapes.forEach(function (q) { if (q._d) n++; }); return n + (syncSt.photoPending || 0);
+  var n = tomb.length; Object.keys(edits).forEach(function (k) { if (edits[k]._d) n++; }); pins.forEach(function (q) { if (q._d) n++; }); shapes.forEach(function (q) { if (q._d) n++; }); splits.forEach(function (q) { if (q._d) n++; }); return n + (syncSt.photoPending || 0);
 }
 function cloudText() {
   if (!sync || !sync.on) return '';
@@ -570,9 +699,10 @@ function schedulePush() { if (!sync || !sync.on) { header(); return; } clearTime
 
 function pushAll() {
   var P = sync.project, rows = [], done = [];
-  Object.keys(edits).forEach(function (k) { var e = edits[k]; if (e._d) { var v = e._d; rows.push({ project: P, kind: 'edit', id: k, data: { status: e.status, note: e.note, time: e.time }, deleted: false }); done.push(function () { if (e._d === v) delete e._d; }); } });
+  Object.keys(edits).forEach(function (k) { var e = edits[k]; if (e._d) { var v = e._d; rows.push({ project: P, kind: 'edit', id: k, data: stripE(e), deleted: false }); done.push(function () { if (e._d === v) delete e._d; }); } });
   pins.forEach(function (q) { if (q._d) { var v = q._d; rows.push({ project: P, kind: 'pin', id: q.id, data: strip(q), deleted: false }); done.push(function () { if (q._d === v) delete q._d; }); } });
   shapes.forEach(function (q) { if (q._d) { var v = q._d; rows.push({ project: P, kind: 'shape', id: q.id, data: strip(q), deleted: false }); done.push(function () { if (q._d === v) delete q._d; }); } });
+  splits.forEach(function (q) { if (q._d) { var v = q._d; rows.push({ project: P, kind: 'split', id: q.id, data: strip(q), deleted: false }); done.push(function () { if (q._d === v) delete q._d; }); } });
   var tb = tomb.slice(); tb.forEach(function (t) { rows.push({ project: P, kind: t.kind, id: t.id, data: {}, deleted: true }); });
   return photoAll().then(function (all) {
     var todo = all.filter(function (x) { return x.uid && !x.up && x.data; }); syncSt.photoPending = todo.length; var chain = Promise.resolve();
@@ -597,20 +727,20 @@ function pushAll() {
   }).then(function () {
     tomb = tomb.filter(function (t) { return tb.indexOf(t) < 0; }); syncSt.photoPending = 0;
     tb.forEach(function (t) { if (t.kind === 'photo' && t.path) req('/storage/v1/object/photos/' + t.path, { method: 'DELETE', json: false }).catch(function () { }); });
-    return Promise.all([kvSet('edits', edits), kvSet('pins', pins), kvSet('shapes', shapes), kvSet('tomb', tomb)]);
+    return Promise.all([kvSet('edits', edits), kvSet('pins', pins), kvSet('shapes', shapes), kvSet('splits', splits), kvSet('tomb', tomb)]);
   });
 }
 
 function pullAll() {
-  var P = sync.project, changed = 0, maxTs = sync.since || '';
+  var P = sync.project, changed = 0, maxTs = sync.since || '', splitChg = false;
   return photoAll().then(function (all) {
     var have = {}; all.forEach(function (x) { if (x.uid) have[x.uid] = x; }); var photoJobs = [];
     function eq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
     function apply(r) {
       var d = r.data || {}, i;
-      if (r.kind === 'edit') { var e = edits[r.id]; if (e && e._d) return; if (r.deleted) return; var n = { status: d.status, note: d.note, time: d.time, by: r.updated_by }; if (!e || e.status !== n.status || e.note !== n.note) changed++; edits[r.id] = n; }
-      else if (r.kind === 'pin' || r.kind === 'shape') {
-        var arr = r.kind === 'pin' ? pins : shapes, k = -1; for (i = 0; i < arr.length; i++) if (arr[i].id === r.id) k = i;
+      if (r.kind === 'edit') { var e = edits[r.id]; if (e && e._d) return; if (r.deleted) return; var n = { status: d.status, note: d.note, owner: d.owner, phone: d.phone, cccd: d.cccd, addr: d.addr, time: d.time, by: r.updated_by }; if (!e || e.status !== n.status || e.note !== n.note || e.owner !== n.owner || e.phone !== n.phone || e.cccd !== n.cccd || e.addr !== n.addr) changed++; edits[r.id] = n; if (byId[r.id]) rekey(byId[r.id]); }
+      else if (r.kind === 'pin' || r.kind === 'shape' || r.kind === 'split') {
+        var arr = r.kind === 'pin' ? pins : r.kind === 'shape' ? shapes : splits, k = -1; if (r.kind === 'split') splitChg = true; for (i = 0; i < arr.length; i++) if (arr[i].id === r.id) k = i;
         if (k >= 0 && arr[k]._d) return;
         if (r.deleted) { if (k >= 0) { arr.splice(k, 1); changed++; } return; }
         d.by = r.updated_by; if (k >= 0) { if (!eq(strip(arr[k]), d)) changed++; arr[k] = d; } else { arr.push(d); changed++; }
@@ -630,8 +760,9 @@ function pullAll() {
     return page(start).then(function () { return Promise.all(photoJobs); });
   }).then(function () {
     sync.since = maxTs; sset();
-    return Promise.all([kvSet('edits', edits), kvSet('pins', pins), kvSet('shapes', shapes)]);
+    return Promise.all([kvSet('edits', edits), kvSet('pins', pins), kvSet('shapes', shapes), kvSet('splits', splits)]);
   }).then(function () {
+    if (splitChg) { var si = sel ? sel.id : null; applySplits(); if (si && byId[si]) sel = byId[si]; else if (si) { sel = null; hideSheet(); } }
     if (changed) { chips(); draw(); var ta = document.activeElement; if (sel && !(ta && ta.tagName === 'TEXTAREA')) showSheet(); }
     return changed;
   });
@@ -711,8 +842,8 @@ function demo() {
 // ---------------------------------------------------------------- khởi động
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 resize();
-Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb')]).then(function (r) {
-  edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || [];
+Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits')]).then(function (r) {
+  edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
 syncBoot();
