@@ -38,11 +38,16 @@ function kvGet(k) { return tx('kv', 'readonly', function (s) { return s.get(k); 
 function kvSet(k, v) { memKv[k] = v; return tx('kv', 'readwrite', function (s) { return s.put(v, k); }).catch(function () { noDb = true; }); }
 function photoAdd(o) { return tx('photos', 'readwrite', function (s) { return s.add(o); }).catch(function () { noDb = true; memPhotos.push(o); o.id = memPhotos.length; }); }
 function photoAll() { return tx('photos', 'readonly', function (s) { return s.getAll(); }).then(function (r) { return r || []; }).catch(function () { return memPhotos.slice(); }); }
+function photoPut(o) { return tx('photos', 'readwrite', function (s) { return s.put(o); }).catch(function () { }); }
 function photoDel(id) { return tx('photos', 'readwrite', function (s) { return s.delete(id); }).catch(function () { memPhotos = memPhotos.filter(function (p) { return p.id !== id; }); }); }
 function photoClear() { memPhotos = []; return tx('photos', 'readwrite', function (s) { return s.clear(); }).catch(function () { }); }
 
 // ---------------------------------------------------------------- trạng thái
-var pkg = null, edits = {}, pins = [], sel = null, selPin = null, filt = [true, true, true, true, true];
+var pkg = null, edits = {}, pins = [], shapes = [], tomb = [], sel = null, selPin = null, selShape = null, tool = null, filt = [true, true, true, true, true];
+var dirtySeq = 0;
+var opts = { photoLoc: false, photoStamp: false, snap: true };
+try { var _o = JSON.parse(localStorage.getItem('gpmb.opts') || 'null'); if (_o) for (var _k in _o) opts[_k] = _o[_k]; } catch (e) { }
+function saveOpts() { try { localStorage.setItem('gpmb.opts', JSON.stringify(opts)); } catch (e) { } }
 var byId = {};
 var view = { cx: 0, cy: 0, s: 1 }, W = 0, H = 0, dpr = 1;
 var cv = $('map'), g = cv.getContext('2d');
@@ -83,7 +88,7 @@ function setPkg(p) {
 }
 function header() {
   var n = pkg ? pkg.parcels.length : 0;
-  $('pkgSub').textContent = pkg ? n + ' thửa' + (pkg.created ? ' · gói ' + pkg.created : '') + (pins.length ? ' · ' + pins.length + ' ghim' : '') : 'Chưa có dữ liệu - mở menu để nạp gói';
+  $('pkgSub').textContent = pkg ? n + ' thửa' + (pkg.created ? ' · gói ' + pkg.created : '') + (pins.length ? ' · ' + pins.length + ' ghim' : '') + (sync && sync.on ? ' · ' + cloudText() : '') : 'Chưa có dữ liệu - mở menu để nạp gói';
 }
 function chips() {
   var c = $('chips'); c.innerHTML = ''; if (!pkg) return;
@@ -176,12 +181,113 @@ function draw() {
     g.beginPath(); g.moveTo(px, py); g.bezierCurveTo(px - 15, py - 14, px - 11, py - 32, px, py - 32); g.bezierCurveTo(px + 11, py - 32, px + 15, py - 14, px, py); g.fill(); g.stroke();
     g.fillStyle = '#fff'; g.beginPath(); g.arc(px, py - 21, 4, 0, 7); g.fill();
   });
+  drawShapes();
   // vị trí GPS
   if (me) {
     var mm = merc(me.lon, me.lat), mx = X(mm[0]), my = Y(mm[1]), ar = Math.max(8, me.acc * view.s);
     g.fillStyle = '#3b82f633'; g.strokeStyle = '#3b82f6'; g.lineWidth = 1; g.beginPath(); g.arc(mx, my, ar, 0, 7); g.fill(); g.stroke();
     g.fillStyle = '#2563eb'; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(mx, my, 8, 0, 7); g.fill(); g.stroke();
   }
+}
+
+
+// ---------------------------------------------------------------- đo / vẽ (khoảng cách, chu vi, diện tích)
+var RE = 6371008.8, D2R = Math.PI / 180;
+function hav(a, b) {
+  var dLa = (b[1] - a[1]) * D2R, dLo = (b[0] - a[0]) * D2R, h = Math.pow(Math.sin(dLa / 2), 2) + Math.cos(a[1] * D2R) * Math.cos(b[1] * D2R) * Math.pow(Math.sin(dLo / 2), 2);
+  return 2 * RE * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function lenOf(ll, closed) { var t = 0; for (var i = 1; i < ll.length; i++) t += hav(ll[i - 1], ll[i]); if (closed && ll.length > 2) t += hav(ll[ll.length - 1], ll[0]); return t; }
+function areaOf(ll) {
+  if (ll.length < 3) return 0; var la0 = 0, lo0 = 0; ll.forEach(function (p) { la0 += p[1]; lo0 += p[0]; }); la0 /= ll.length; lo0 /= ll.length;
+  var k = Math.cos(la0 * D2R), pts2 = ll.map(function (p) { return [(p[0] - lo0) * D2R * RE * k, (p[1] - la0) * D2R * RE]; }), a = 0;
+  for (var i = 0; i < pts2.length; i++) { var j = (i + 1) % pts2.length; a += pts2[i][0] * pts2[j][1] - pts2[j][0] * pts2[i][1]; }
+  return Math.abs(a) / 2;
+}
+function fm(v) { return v >= 1000 ? (v / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' km' : v.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' m'; }
+function fa(v) { return v >= 10000 ? v.toLocaleString('vi-VN', { maximumFractionDigits: 0 }) + ' m² (' + (v / 10000).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' ha)' : v.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' m²'; }
+function toolStart(mode) {
+  tool = { mode: mode, pts: [] }; sel = null; selPin = null; selShape = null; hideSheet(); $('mbar').classList.remove('hide'); document.body.classList.add('tl'); toolHud(); draw();
+}
+function toolStop() { tool = null; $('mbar').classList.add('hide'); document.body.classList.remove('tl'); draw(); }
+function toolHud() {
+  if (!tool) return; var n = tool.pts.length, t = '';
+  Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.toggle('on', b.getAttribute('data-m') === tool.mode); });
+  if (!n) t = tool.mode === 'poly' ? 'Chạm lên bản đồ để chấm các đỉnh của vùng' : 'Chạm lên bản đồ để chấm các điểm của đường';
+  else if (tool.mode === 'poly') t = 'Chu vi <b>' + fm(lenOf(tool.pts, true)) + '</b>' + (n >= 3 ? ' · Diện tích <b>' + fa(areaOf(tool.pts)) + '</b>' : ' · cần thêm ' + (3 - n) + ' điểm');
+  else t = 'Dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm';
+  $('mHud').innerHTML = t;
+}
+function toolAdd(px, py) {
+  var x = wx(px), y = wy(py);
+  if (opts.snap && pkg) {   // hút vào đỉnh thửa gần nhất (trong 14 px)
+    var best = null, bd = 14 * 14;
+    pkg.parcels.forEach(function (p) {
+      if (x < p.bb[0] - 40 / view.s || x > p.bb[2] + 40 / view.s || y < p.bb[1] - 40 / view.s || y > p.bb[3] + 40 / view.s) return;
+      for (var i = 0; i < p.pts.length; i += 2) { var dx = X(p.pts[i]) - px, dy = Y(p.pts[i + 1]) - py, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = [p.pts[i], p.pts[i + 1]]; } }
+    });
+    if (best) { x = best[0]; y = best[1]; }
+  }
+  tool.pts.push(unmerc(x, y)); toolHud(); draw();
+}
+function toolSave() {
+  if (!tool) return; var poly = tool.mode === 'poly', n = tool.pts.length;
+  if (n < (poly ? 3 : 2)) { toast('Chưa đủ điểm để lưu'); return; }
+  dialog('<h3>Lưu ' + (poly ? 'vùng' : 'đường') + ' vừa vẽ</h3><p>' + (poly ? 'Chu vi ' + fm(lenOf(tool.pts, true)) + ' · Diện tích ' + fa(areaOf(tool.pts)) : 'Chiều dài ' + fm(lenOf(tool.pts, false))) + '</p><input id="shl" placeholder="Nhãn (ví dụ: Đường tạm, Ranh sửa…)" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px"><button id="shOk" class="pri">Lưu</button><button id="shNo">Hủy</button>');
+  $('shNo').onclick = closeDlg;
+  $('shOk').onclick = function () {
+    var sh = { id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: poly ? 'poly' : 'line', pts: tool.pts.slice(), label: $('shl').value, time: stamp(), _d: ++dirtySeq };
+    shapes.push(sh); kvSet('shapes', shapes); closeDlg(); toolStop(); toast('Đã lưu hình vẽ'); header(); schedulePush();
+  };
+}
+$('bTool').onclick = function () { if (tool) toolStop(); else toolStart('line'); };
+Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.onclick = function () { var m = b.getAttribute('data-m'); if (tool.mode !== m) { tool.mode = m; tool.pts = []; } toolHud(); draw(); }; });
+$('tUndo').onclick = function () { if (tool && tool.pts.length) { tool.pts.pop(); toolHud(); draw(); } };
+$('tClr').onclick = function () { if (tool) { tool.pts = []; toolHud(); draw(); } };
+$('tSave').onclick = toolSave;
+$('tEnd').onclick = toolStop;
+$('tSnap').onchange = function () { opts.snap = this.checked; saveOpts(); };
+$('tSnap').checked = !!opts.snap;
+
+function pathLL(ll, closed) { g.beginPath(); ll.forEach(function (p, i) { var m = merc(p[0], p[1]), px = X(m[0]), py = Y(m[1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); }); if (closed) g.closePath(); }
+function drawShapes() {
+  g.lineJoin = 'round'; g.setLineDash([]);
+  shapes.forEach(function (sh) {
+    var poly = sh.kind === 'poly', on = sh === selShape; pathLL(sh.pts, poly);
+    if (poly) { g.fillStyle = on ? '#facc1544' : '#22d3ee33'; g.fill(); }
+    g.strokeStyle = on ? '#facc15' : '#22d3ee'; g.lineWidth = on ? 3.5 : 2.5; g.stroke();
+    var c = sh.pts[Math.floor(sh.pts.length / 2)], m = merc(c[0], c[1]);
+    var txt = (sh.label ? sh.label + ' · ' : '') + (poly ? fa(areaOf(sh.pts)) : fm(lenOf(sh.pts, false)));
+    g.font = 'bold 12px -apple-system,sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#a5f3fc'; g.strokeText(txt, X(m[0]), Y(m[1]) - 8); g.fillText(txt, X(m[0]), Y(m[1]) - 8);
+  });
+  if (tool && tool.pts.length) {
+    var poly2 = tool.mode === 'poly'; pathLL(tool.pts, poly2 && tool.pts.length > 2);
+    if (poly2 && tool.pts.length > 2) { g.fillStyle = '#f9731633'; g.fill(); }
+    g.strokeStyle = '#fb923c'; g.lineWidth = 2.5; g.setLineDash([7, 5]); g.stroke(); g.setLineDash([]);
+    g.font = 'bold 11px -apple-system,sans-serif'; g.textAlign = 'center';
+    tool.pts.forEach(function (p, i) {
+      var m = merc(p[0], p[1]), px = X(m[0]), py = Y(m[1]);
+      if (i) { var q = tool.pts[i - 1], mq = merc(q[0], q[1]), mx = (px + X(mq[0])) / 2, my = (py + Y(mq[1])) / 2, t = fm(hav(q, p)); g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fed7aa'; g.strokeText(t, mx, my - 6); g.fillText(t, mx, my - 6); }
+      g.fillStyle = i === tool.pts.length - 1 ? '#ef4444' : '#fff'; g.strokeStyle = '#ea580c'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 5, 0, 7); g.fill(); g.stroke();
+    });
+  }
+}
+function distSeg(px, py, ax, ay, bx, by) { var dx = bx - ax, dy = by - ay, t = dx * dx + dy * dy ? ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy) : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); }
+function hitShape(px, py) {
+  for (var i = shapes.length - 1; i >= 0; i--) {
+    var sh = shapes[i], poly = sh.kind === 'poly', sc = sh.pts.map(function (p) { var m = merc(p[0], p[1]); return [X(m[0]), Y(m[1])]; }), n = sc.length;
+    for (var j = 0; j < n - (poly ? 0 : 1); j++) { var a = sc[j], b = sc[(j + 1) % n]; if (distSeg(px, py, a[0], a[1], b[0], b[1]) < 14) return sh; }
+  }
+  return null;
+}
+function showShape(sh) {
+  selShape = sh; sel = null; selPin = null; draw(); var poly = sh.kind === 'poly';
+  var h = '<h2>' + (poly ? '&#9645; Vùng vẽ' : '&#9473; Đường vẽ') + '</h2><div class="sub">' + esc(sh.time) + '</div><div class="kv">' + (poly ? '<div><small>Diện tích</small><b>' + fa(areaOf(sh.pts)) + '</b></div><div><small>Chu vi</small>' + fm(lenOf(sh.pts, true)) + '</div>' : '<div><small>Chiều dài</small><b>' + fm(lenOf(sh.pts, false)) + '</b></div><div><small>Số điểm</small>' + sh.pts.length + '</div>') + '</div>';
+  h += '<textarea id="shn" placeholder="Nhãn / ghi chú">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button><button id="shZ">Xem trên bản đồ</button></div>';
+  $('sBody').innerHTML = h; openSheet();
+  $('shn').onchange = function () { sh.label = this.value; sh._d = ++dirtySeq; kvSet('shapes', shapes); draw(); schedulePush(); toast('Đã lưu'); };
+  $('shDel').onclick = function () { if (confirm('Xóa hình vẽ này?')) { shapes.splice(shapes.indexOf(sh), 1); tomb.push({ kind: 'shape', id: sh.id }); kvSet('shapes', shapes); kvSet('tomb', tomb); selShape = null; hideSheet(); draw(); schedulePush(); } };
+  $('shZ').onclick = function () { var b = [1e18, 1e18, -1e18, -1e18]; sh.pts.forEach(function (p) { var m = merc(p[0], p[1]); b[0] = Math.min(b[0], m[0]); b[1] = Math.min(b[1], m[1]); b[2] = Math.max(b[2], m[0]); b[3] = Math.max(b[3], m[1]); }); zoomBox(b[0], b[1], b[2], b[3], 0.7); };
 }
 
 // ---------------------------------------------------------------- cử chỉ (kéo, chụm hai ngón, chạm chọn thửa)
@@ -218,7 +324,9 @@ cv.addEventListener('wheel', function (e) {
 }, { passive: false });
 
 function tap(px, py) {
+  if (tool) { toolAdd(px, py); return; }
   if (!pkg) return;
+  var hs = hitShape(px, py); if (hs) { showShape(hs); return; }
   // ghim trước
   for (var i = pins.length - 1; i >= 0; i--) {
     var m = merc(pins[i].lon, pins[i].lat), dx = X(m[0]) - px, dy = Y(m[1]) - 18 - py; if (dx * dx + dy * dy < 24 * 24) { showPin(pins[i]); return; }
@@ -243,10 +351,13 @@ function showSheet() {
   h += '<div class="seg">' + ST.map(function (t, i) { return '<button data-s="' + i + '" class="' + (i === s ? 'on' : '') + '" style="background:' + COL[i] + (i === s ? '' : '55') + '">' + t + '</button>'; }).join('') + '</div>';
   h += '<textarea id="note" placeholder="Ghi chú hiện trường…">' + esc(noteOf(p)) + '</textarea>';
   h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button></div>';
+  h += '<div class="popt"><label><input type="checkbox" id="oLoc"' + (opts.photoLoc ? ' checked' : '') + '> Ghi vị trí GPS (tọa độ) của ảnh</label><label><input type="checkbox" id="oStamp"' + (opts.photoStamp ? ' checked' : '') + '> In chữ (thửa, giờ, tọa độ) lên ảnh</label></div>';
   h += '<div class="thumbs" id="thumbs"></div>';
   $('sBody').innerHTML = h; openSheet();
   Array.prototype.forEach.call($('sBody').querySelectorAll('.seg button'), function (b) { b.onclick = function () { setEdit(p, { status: +b.getAttribute('data-s') }); showSheet(); }; });
   $('note').onchange = function () { setEdit(p, { note: this.value }); toast('Đã lưu ghi chú'); };
+  $('oLoc').onchange = function () { opts.photoLoc = this.checked; saveOpts(); if (this.checked && watchId == null) $('bLoc').click(); };
+  $('oStamp').onchange = function () { opts.photoStamp = this.checked; saveOpts(); };
   $('aPhoto').onclick = function () { $('fPhoto').click(); };
   $('aPin').onclick = function () { pinDialog(p); };
   $('aGo').onclick = function () { var ll = unmerc(p.c[0], p.c[1]); window.open('https://maps.apple.com/?daddr=' + ll[1] + ',' + ll[0] + '&dirflg=d', '_blank'); };
@@ -255,32 +366,62 @@ function showSheet() {
 function loadThumbs(p) {
   photoAll().then(function (all) {
     var mine = all.filter(function (x) { return x.parcel === p.id; }), t = $('thumbs'); if (!t || sel !== p) return; t.innerHTML = '';
-    mine.forEach(function (x) { var im = new Image(); im.src = x.data; im.onclick = function () { if (confirm('Xóa ảnh này?')) photoDel(x.id).then(function () { loadThumbs(p); }); }; t.appendChild(im); });
+    mine.forEach(function (x) {
+      var im = new Image(); im.className = x.loc ? 'geo' : ''; im.alt = '';
+      if (x.data) im.src = x.data; else { im.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="86" height="64"><rect width="86" height="64" fill="#2a2650"/><text x="43" y="36" font-size="11" fill="#9aa0b8" text-anchor="middle">đang tải…</text></svg>'); fetchPhotoData(x).then(function () { if (sel === p) loadThumbs(p); }).catch(function () { }); }
+      im.onclick = function () { photoView(x, p); }; t.appendChild(im);
+    });
   });
 }
+function photoView(x, p) {
+  var l = x.loc, h = '<h3>Ảnh thửa ' + esc(p.thua || p.id) + '</h3>' + (x.data ? '<img src="' + x.data + '" style="width:100%;border-radius:10px">' : '<p>Chưa tải được ảnh (cần mạng).</p>');
+  h += '<p>' + esc(x.time) + (l ? ' · <b>' + l.lat.toFixed(6) + ', ' + l.lon.toFixed(6) + '</b> (±' + Math.round(l.acc || 0) + ' m' + (l.src === 'parcel' ? ', ước lượng theo tâm thửa' : ', GPS') + ')' : ' · không ghi vị trí') + (x.by ? ' · ' + esc(x.by) : '') + '</p>';
+  if (l) h += '<button id="phMap">Xem vị trí chụp trên bản đồ</button>';
+  h += '<button id="phDel" class="warn">Xóa ảnh</button><button id="phNo">Đóng</button>'; dialog(h); $('phNo').onclick = closeDlg;
+  if (l) $('phMap').onclick = function () { closeDlg(); var m = merc(l.lon, l.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 3); draw(); };
+  $('phDel').onclick = function () { if (confirm('Xóa ảnh này?')) { if (x.uid) { tomb.push({ kind: 'photo', id: x.uid, path: x.path }); kvSet('tomb', tomb); schedulePush(); } photoDel(x.id).then(function () { closeDlg(); loadThumbs(p); }); } };
+}
 function setEdit(p, o) {
-  var e = edits[p.id] || (edits[p.id] = {}); for (var k in o) e[k] = o[k]; e.time = stamp();
-  kvSet('edits', edits); chips(); draw();
+  var e = edits[p.id] || (edits[p.id] = {}); for (var k in o) e[k] = o[k]; e.time = stamp(); e._d = ++dirtySeq;
+  kvSet('edits', edits); chips(); draw(); schedulePush();
 }
 function showPin(q) {
   selPin = q; sel = null; draw();
   var h = '<h2>&#9873; ' + esc(q.type) + '</h2><div class="sub">' + esc(q.time) + (q.parcel ? ' · thửa ' + esc(q.parcel) : '') + '</div><textarea id="pnote">' + esc(q.note || '') + '</textarea>';
   h += '<div class="acts"><button id="pDel" class="warn">Xóa ghim</button><button id="pZoom">Xem trên bản đồ</button></div>';
   $('sBody').innerHTML = h; openSheet();
-  $('pnote').onchange = function () { q.note = this.value; kvSet('pins', pins); toast('Đã lưu'); };
-  $('pDel').onclick = function () { if (confirm('Xóa ghim này?')) { pins.splice(pins.indexOf(q), 1); kvSet('pins', pins); selPin = null; hideSheet(); header(); draw(); } };
+  $('pnote').onchange = function () { q.note = this.value; q._d = ++dirtySeq; kvSet('pins', pins); schedulePush(); toast('Đã lưu'); };
+  $('pDel').onclick = function () { if (confirm('Xóa ghim này?')) { pins.splice(pins.indexOf(q), 1); tomb.push({ kind: 'pin', id: q.id }); kvSet('pins', pins); kvSet('tomb', tomb); schedulePush(); selPin = null; hideSheet(); header(); draw(); } };
   $('pZoom').onclick = function () { var m = merc(q.lon, q.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 2); draw(); };
 }
 
 // ---------------------------------------------------------------- ảnh
+function getLoc(p, cb) {
+  if (!opts.photoLoc) { cb(null); return; }
+  var parcelLoc = function () { var ll = unmerc(p.c[0], p.c[1]); return { lat: ll[1], lon: ll[0], acc: 0, src: 'parcel' }; };
+  if (me && Date.now() - (me.t || 0) < 15000) { cb({ lat: me.lat, lon: me.lon, acc: me.acc, src: 'gps' }); return; }
+  if (!navigator.geolocation) { cb(parcelLoc()); return; }
+  var done = false, tm = setTimeout(function () { if (!done) { done = true; cb(parcelLoc()); } }, 7000);
+  navigator.geolocation.getCurrentPosition(function (pos) { if (done) return; done = true; clearTimeout(tm); cb({ lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || 0, src: 'gps' }); },
+    function () { if (done) return; done = true; clearTimeout(tm); cb(parcelLoc()); }, { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 });
+}
 $('fPhoto').onchange = function () {
   var f = this.files && this.files[0]; this.value = ''; if (!f || !sel) return; var p = sel;
+  toast(opts.photoLoc ? 'Đang lấy vị trí và lưu ảnh…' : 'Đang lưu ảnh…');
   var rd = new FileReader();
   rd.onload = function () {
     var im = new Image(); im.onload = function () {
-      var k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-      photoAdd({ parcel: p.id, time: stamp(), name: 'anh_' + p.id.replace(/[^\w]/g, '_') + '_' + Date.now() + '.jpg', data: c.toDataURL('image/jpeg', 0.72) }).then(function () { toast('Đã lưu ảnh'); loadThumbs(p); });
+      getLoc(p, function (loc) {
+        var k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        var cx2 = c.getContext('2d'); cx2.drawImage(im, 0, 0, c.width, c.height); var t = stamp();
+        if (opts.photoStamp) {
+          var lines = ['Tờ ' + (p.to || '-') + ' / Thửa ' + (p.thua || p.id) + '   ' + t]; if (loc) lines.push(loc.lat.toFixed(6) + ', ' + loc.lon.toFixed(6) + (loc.src === 'parcel' ? ' (ước lượng)' : ' (±' + Math.round(loc.acc) + ' m)'));
+          var fs = Math.max(14, Math.round(c.width / 38)), hh = fs * 1.5 * lines.length + 8; cx2.fillStyle = 'rgba(0,0,0,.55)'; cx2.fillRect(0, c.height - hh, c.width, hh);
+          cx2.fillStyle = '#fff'; cx2.font = 'bold ' + fs + 'px sans-serif'; cx2.textBaseline = 'top'; lines.forEach(function (ln, i) { cx2.fillText(ln, 8, c.height - hh + 6 + i * fs * 1.5); });
+        }
+        var uid = 'ph' + Date.now() + Math.floor(Math.random() * 1000);
+        photoAdd({ uid: uid, parcel: p.id, time: t, name: 'anh_' + p.id.replace(/[^\w]/g, '_') + '_' + uid + '.jpg', data: c.toDataURL('image/jpeg', 0.72), loc: loc, up: 0 }).then(function () { toast(loc ? 'Đã lưu ảnh kèm vị trí' : 'Đã lưu ảnh'); loadThumbs(p); schedulePush(); });
+      });
     }; im.src = rd.result;
   };
   rd.readAsDataURL(f);
@@ -294,8 +435,8 @@ function pinDialog(p) {
   $('pNo').onclick = closeDlg;
   $('pOk').onclick = function () {
     var ll = me ? [me.lon, me.lat] : (p ? unmerc(p.c[0], p.c[1]) : unmerc(view.cx, view.cy));
-    pins.push({ id: 'P' + Date.now(), lon: ll[0], lat: ll[1], type: $('pt').value, note: $('pn').value, time: stamp(), parcel: p ? p.id : '' });
-    kvSet('pins', pins); closeDlg(); header(); draw(); toast('Đã ghim vướng mắc');
+    pins.push({ id: 'P' + Date.now(), lon: ll[0], lat: ll[1], type: $('pt').value, note: $('pn').value, time: stamp(), parcel: p ? p.id : '', _d: ++dirtySeq });
+    kvSet('pins', pins); schedulePush(); closeDlg(); header(); draw(); toast('Đã ghim vướng mắc');
   };
 }
 $('bPin').onclick = function () { pinDialog(sel); };
@@ -308,7 +449,7 @@ $('bLoc').onclick = function () {
   if (!navigator.geolocation) { toast('Thiết bị không hỗ trợ GPS'); return; }
   if (watchId == null) {
     watchId = navigator.geolocation.watchPosition(function (pos) {
-      var first = !me; me = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || 20 };
+      var first = !me; me = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || 20, t: Date.now() };
       $('bLoc').classList.add('on'); if (first) { var m = merc(me.lon, me.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 1.5); } draw();
     }, function (err) { toast(err.code === 1 ? 'Chưa cho phép định vị: Cài đặt > Safari > Vị trí' : 'Không lấy được vị trí'); watchId = null; $('bLoc').classList.remove('on'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
     toast('Đang lấy vị trí…');
@@ -331,7 +472,7 @@ $('bMenu').onclick = function () { menuInfo(); $('menu').classList.remove('hide'
 $('mClose').onclick = function () { $('menu').classList.add('hide'); };
 $('menu').onclick = function (e) { if (e.target === this) this.classList.add('hide'); };
 function menuInfo() {
-  var ne = Object.keys(edits).length; $('mInfo').textContent = (pkg ? 'Gói: ' + (pkg.name || '') + ' · ' + pkg.parcels.length + ' thửa. ' : 'Chưa có gói. ') + 'Đã cập nhật ' + ne + ' thửa, ' + pins.length + ' ghim.' + (noDb ? ' (Máy không cho lưu lâu dài - dữ liệu mất khi đóng ứng dụng.)' : '');
+  var ne = Object.keys(edits).length; $('mInfo').textContent = (pkg ? 'Gói: ' + (pkg.name || '') + ' · ' + pkg.parcels.length + ' thửa. ' : 'Chưa có gói. ') + 'Đã cập nhật ' + ne + ' thửa, ' + pins.length + ' ghim, ' + shapes.length + ' hình vẽ. ' + cloudText() + ' ' + (noDb ? ' (Máy không cho lưu lâu dài - dữ liệu mất khi đóng ứng dụng.)' : '');
 }
 $('mLoad').onclick = function () { $('fLoad').click(); };
 $('fLoad').onchange = function () {
@@ -345,16 +486,17 @@ $('mUrl').onclick = function () {
 };
 function loadPackage(j) {
   if (!j || j.kind !== 'gpmb-package' || !Array.isArray(j.parcels)) throw new Error('không phải gói dữ liệu GPMB');
-  var had = Object.keys(edits).length + pins.length; var same = pkg && pkg.name === j.name;
+  var had = Object.keys(edits).length + pins.length + shapes.length; var same = !pkg || pkg.name === j.name;   // chưa có gói nào: giữ các cập nhật đã nhận từ nhóm
   if (had && !same && !confirm('Máy đang có ' + had + ' cập nhật/ghim chưa gửi về. Nạp gói khác sẽ XÓA chúng. Tiếp tục?')) return;
-  if (!same) { edits = {}; pins = []; photoClear(); kvSet('edits', edits); kvSet('pins', pins); }
+  if (!same) { edits = {}; pins = []; shapes = []; tomb = []; photoClear(); kvSet('edits', edits); kvSet('pins', pins); kvSet('shapes', shapes); kvSet('tomb', tomb); }
   // trạng thái trong gói chỉ là mốc ban đầu; cập nhật đã làm trên máy được giữ nguyên khi nạp lại cùng gói
-  kvSet('pkg', j); setPkg(j); $('menu').classList.add('hide'); toast('Đã nạp ' + pkg.parcels.length + ' thửa');
+  // lưu bản gốc, vì setPkg sẽ biến đổi j (mảng toạ độ -> typed array)
+  kvSet('pkg', JSON.parse(JSON.stringify(j))); setPkg(j); $('menu').classList.add('hide'); toast('Đã nạp ' + pkg.parcels.length + ' thửa');
 }
 $('mDemo').onclick = function () { loadPackage(demo()); };
 $('mClear').onclick = function () {
   if (!confirm('Xóa toàn bộ gói dữ liệu, cập nhật, ghim và ảnh trên máy này?')) return;
-  pkg = null; edits = {}; pins = []; sel = null; byId = {}; Promise.all([kvSet('pkg', null), kvSet('edits', {}), kvSet('pins', []), photoClear()]).then(function () { $('chips').innerHTML = ''; $('pkgName').textContent = 'GPMB Hiện trường'; hideSheet(); header(); fit(); $('menu').classList.add('hide'); toast('Đã xóa'); });
+  pkg = null; edits = {}; pins = []; shapes = []; tomb = []; sel = null; byId = {}; Promise.all([kvSet('pkg', null), kvSet('edits', {}), kvSet('pins', []), kvSet('shapes', []), kvSet('tomb', []), photoClear()]).then(function () { $('chips').innerHTML = ''; $('pkgName').textContent = 'GPMB Hiện trường'; hideSheet(); header(); fit(); $('menu').classList.add('hide'); toast('Đã xóa'); });
 };
 $('mPins').onclick = function () {
   $('menu').classList.add('hide');
@@ -365,12 +507,15 @@ $('mPins').onclick = function () {
   Array.prototype.forEach.call($('dBody').querySelectorAll('.pinrow'), function (r) { r.querySelector('button').onclick = function () { var q = pins[+r.getAttribute('data-i')]; closeDlg(); var m = merc(q.lon, q.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 2); showPin(q); }; });
 };
 $('mSend').onclick = function () {
-  $('menu').classList.add('hide');
+  $('menu').classList.add('hide'); toast('Đang chuẩn bị kết quả…');
   photoAll().then(function (ph) {
+    return Promise.all(ph.map(function (x) { return x.data ? x : fetchPhotoData(x).catch(function () { return x; }); })).then(function () { return photoAll(); });
+  }).then(function (ph) {
     var out = {
       v: 1, kind: 'gpmb-changes', pkg: pkg ? pkg.name : '', created: stamp(), device: (navigator.userAgent.match(/\(([^)]*)\)/) || [0, ''])[1],
       edits: Object.keys(edits).map(function (k) { var e = edits[k]; return { id: k, status: e.status, note: e.note, time: e.time }; }),
-      pins: pins, photos: ph.map(function (p) { return { parcel: p.parcel, time: p.time, name: p.name, data: p.data }; })
+      pins: pins.map(strip), shapes: shapes.map(strip),
+      photos: ph.filter(function (p) { return p.data; }).map(function (p) { return { parcel: p.parcel, time: p.time, name: p.name, data: p.data, loc: p.loc || null, by: p.by || '' }; })
     };
     var name = 'gpmb_ketqua_' + fileStamp() + '.json', blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
     var file; try { file = new File([blob], name, { type: 'application/json' }); } catch (e) { file = null; }
@@ -378,6 +523,176 @@ $('mSend').onclick = function () {
     else { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000); toast('Đã tạo file ' + name); }
   });
 };
+
+// ---------------------------------------------------------------- đồng bộ trực tuyến (Supabase: đăng nhập + bảng records + Storage ảnh)
+var sync = null; try { sync = JSON.parse(localStorage.getItem('gpmb.sync') || 'null'); } catch (e) { }
+var syncSt = { busy: false, last: '', err: '' }, pushT = 0, pullT = 0;
+function sset() { try { localStorage.setItem('gpmb.sync', JSON.stringify(sync)); } catch (e) { } }
+function strip(o) { var c = {}; for (var k in o) if (k.charAt(0) !== '_') c[k] = o[k]; return c; }
+function safeProj(v) { return String(v || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40); }
+function pendingN() {
+  var n = tomb.length; Object.keys(edits).forEach(function (k) { if (edits[k]._d) n++; }); pins.forEach(function (q) { if (q._d) n++; }); shapes.forEach(function (q) { if (q._d) n++; }); return n + (syncSt.photoPending || 0);
+}
+function cloudText() {
+  if (!sync || !sync.on) return '';
+  var p = pendingN(), t = syncSt.busy ? 'đang đồng bộ…' : syncSt.err ? 'lỗi đồng bộ' : (!navigator.onLine ? 'ngoại tuyến' : syncSt.last ? 'đã đồng bộ ' + syncSt.last : 'chưa đồng bộ');
+  return '☁ ' + t + (p ? ' · chờ gửi ' + p : '');
+}
+function authReq(grant, body) {
+  return fetch(sync.url + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: sync.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error_description || j.msg || j.error || ('HTTP ' + r.status)); return j; }); })
+    .then(function (j) { sync.access = j.access_token; sync.refresh = j.refresh_token; sync.exp = Date.now() + (j.expires_in || 3600) * 1000 - 60000; sync.email = (j.user && j.user.email) || sync.email; sset(); return j; });
+}
+function ensureAuth() {
+  if (!sync || !sync.on) return Promise.reject(new Error('Chưa bật đồng bộ'));
+  if (sync.access && Date.now() < sync.exp) return Promise.resolve();
+  if (!sync.refresh) return Promise.reject(new Error('Cần đăng nhập lại'));
+  return authReq('refresh_token', { refresh_token: sync.refresh });
+}
+function req(path, opt) {
+  opt = opt || {};
+  return ensureAuth().then(function () {
+    var h = { apikey: sync.key, Authorization: 'Bearer ' + sync.access }; if (opt.json !== false) h['Content-Type'] = 'application/json'; for (var k in opt.headers || {}) h[k] = opt.headers[k];
+    return fetch(sync.url + path, { method: opt.method || 'GET', headers: h, body: opt.body }).then(function (r) {
+      if (r.status === 401 && !opt._r) { sync.exp = 0; opt._r = 1; return req(path, opt); }
+      return r;
+    });
+  });
+}
+function chk(r) { if (r.ok) return r; return r.text().then(function (t) { throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 160)); }); }
+function dataToBlob(u) { var m = /^data:([^;]+);base64,(.*)$/.exec(u), bin = atob(m[2]), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], { type: m[1] }); }
+function blobToData(b) { return new Promise(function (ok, err) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = function () { err(r.error); }; r.readAsDataURL(b); }); }
+function fetchPhotoData(x) {
+  if (!x.path) return Promise.reject(new Error('ảnh không có đường dẫn'));
+  return req('/storage/v1/object/authenticated/photos/' + x.path, { json: false }).then(chk).then(function (r) { return r.blob(); }).then(blobToData).then(function (d) { x.data = d; return photoPut(x).then(function () { return x; }); });
+}
+function schedulePush() { if (!sync || !sync.on) { header(); return; } clearTimeout(pushT); pushT = setTimeout(function () { syncNow(); }, 1500); header(); }
+
+function pushAll() {
+  var P = sync.project, rows = [], done = [];
+  Object.keys(edits).forEach(function (k) { var e = edits[k]; if (e._d) { var v = e._d; rows.push({ project: P, kind: 'edit', id: k, data: { status: e.status, note: e.note, time: e.time }, deleted: false }); done.push(function () { if (e._d === v) delete e._d; }); } });
+  pins.forEach(function (q) { if (q._d) { var v = q._d; rows.push({ project: P, kind: 'pin', id: q.id, data: strip(q), deleted: false }); done.push(function () { if (q._d === v) delete q._d; }); } });
+  shapes.forEach(function (q) { if (q._d) { var v = q._d; rows.push({ project: P, kind: 'shape', id: q.id, data: strip(q), deleted: false }); done.push(function () { if (q._d === v) delete q._d; }); } });
+  var tb = tomb.slice(); tb.forEach(function (t) { rows.push({ project: P, kind: t.kind, id: t.id, data: {}, deleted: true }); });
+  return photoAll().then(function (all) {
+    var todo = all.filter(function (x) { return x.uid && !x.up && x.data; }); syncSt.photoPending = todo.length; var chain = Promise.resolve();
+    todo.forEach(function (x) {
+      chain = chain.then(function () {
+        var path = P + '/' + x.uid + '.jpg';
+        return req('/storage/v1/object/photos/' + path, { method: 'POST', json: false, headers: { 'Content-Type': 'image/jpeg', 'x-upsert': 'true' }, body: dataToBlob(x.data) }).then(chk).then(function () {
+          x.path = path; rows.push({ project: P, kind: 'photo', id: x.uid, data: { parcel: x.parcel, time: x.time, name: x.name, loc: x.loc || null, path: path }, deleted: false });
+          done.push(function () { x.up = 1; return photoPut(x); });
+        });
+      });
+    });
+    return chain;
+  }).then(function () {
+    var chain = Promise.resolve();
+    for (var i = 0; i < rows.length; i += 150) (function (part) {
+      chain = chain.then(function () { return req('/rest/v1/records?on_conflict=project,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(part) }).then(chk); });
+    })(rows.slice(i, i + 150));
+    return chain;
+  }).then(function () {
+    return Promise.all(done.map(function (f) { return f(); }));
+  }).then(function () {
+    tomb = tomb.filter(function (t) { return tb.indexOf(t) < 0; }); syncSt.photoPending = 0;
+    tb.forEach(function (t) { if (t.kind === 'photo' && t.path) req('/storage/v1/object/photos/' + t.path, { method: 'DELETE', json: false }).catch(function () { }); });
+    return Promise.all([kvSet('edits', edits), kvSet('pins', pins), kvSet('shapes', shapes), kvSet('tomb', tomb)]);
+  });
+}
+
+function pullAll() {
+  var P = sync.project, changed = 0, maxTs = sync.since || '';
+  return photoAll().then(function (all) {
+    var have = {}; all.forEach(function (x) { if (x.uid) have[x.uid] = x; }); var photoJobs = [];
+    function eq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+    function apply(r) {
+      var d = r.data || {}, i;
+      if (r.kind === 'edit') { var e = edits[r.id]; if (e && e._d) return; if (r.deleted) return; var n = { status: d.status, note: d.note, time: d.time, by: r.updated_by }; if (!e || e.status !== n.status || e.note !== n.note) changed++; edits[r.id] = n; }
+      else if (r.kind === 'pin' || r.kind === 'shape') {
+        var arr = r.kind === 'pin' ? pins : shapes, k = -1; for (i = 0; i < arr.length; i++) if (arr[i].id === r.id) k = i;
+        if (k >= 0 && arr[k]._d) return;
+        if (r.deleted) { if (k >= 0) { arr.splice(k, 1); changed++; } return; }
+        d.by = r.updated_by; if (k >= 0) { if (!eq(strip(arr[k]), d)) changed++; arr[k] = d; } else { arr.push(d); changed++; }
+      } else if (r.kind === 'photo') {
+        var x = have[r.id];
+        if (r.deleted) { if (x) { photoJobs.push(photoDel(x.id)); delete have[r.id]; changed++; } return; }
+        if (!x) { var rec = { uid: r.id, parcel: d.parcel, time: d.time, name: d.name, data: null, loc: d.loc || null, up: 1, path: d.path, by: r.updated_by }; have[r.id] = rec; photoJobs.push(photoAdd(rec)); changed++; }
+      }
+    }
+    function page(cur) {
+      return req('/rest/v1/records?project=eq.' + encodeURIComponent(P) + '&kind=neq.package&updated_at=gt.' + encodeURIComponent(cur) + '&order=updated_at.asc&limit=500').then(chk).then(function (r) { return r.json(); }).then(function (rows) {
+        rows.forEach(apply); if (rows.length) maxTs = rows[rows.length - 1].updated_at;
+        if (rows.length >= 500) return page(maxTs);
+      });
+    }
+    var start = sync.since ? new Date(Date.parse(sync.since) - 5000).toISOString() : '1970-01-01T00:00:00+00:00';
+    return page(start).then(function () { return Promise.all(photoJobs); });
+  }).then(function () {
+    sync.since = maxTs; sset();
+    return Promise.all([kvSet('edits', edits), kvSet('pins', pins), kvSet('shapes', shapes)]);
+  }).then(function () {
+    if (changed) { chips(); draw(); var ta = document.activeElement; if (sel && !(ta && ta.tagName === 'TEXTAREA')) showSheet(); }
+    return changed;
+  });
+}
+function two(n) { return (n < 10 ? '0' : '') + n; }
+function syncNow(manual) {
+  if (!sync || !sync.on || syncSt.busy) return Promise.resolve();
+  if (!navigator.onLine) { header(); if (manual) toast('Đang ngoại tuyến'); return Promise.resolve(); }
+  syncSt.busy = true; header();
+  return pushAll().then(pullAll).then(function (n) { var d = new Date(); syncSt.last = two(d.getHours()) + ':' + two(d.getMinutes()); syncSt.err = ''; if (manual) toast('Đã đồng bộ' + (n ? ' · ' + n + ' thay đổi từ máy khác' : '')); })
+    .catch(function (e) { syncSt.err = e.message; if (manual) toast('Lỗi đồng bộ: ' + e.message); })
+    .then(function () { syncSt.busy = false; header(); });
+}
+function syncBoot() {
+  setInterval(function () { if (!document.hidden) syncNow(); }, 25000);
+  window.addEventListener('online', function () { syncNow(); }); window.addEventListener('offline', header);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) syncNow(); });
+  if (sync && sync.on) setTimeout(function () { syncNow(); }, 1200);
+  var m = /#cfg=([^&]+)/.exec(location.hash || '');
+  if (m) { try { var c = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1]))))); history.replaceState(null, '', location.pathname + location.search); syncDialog({ url: c.u, key: c.k, project: c.p }); } catch (e) { toast('Liên kết cấu hình không hợp lệ'); } }
+}
+function syncDialog(pre) {
+  var on = sync && sync.on, v = pre || sync || {};
+  var h = '<h3>Đồng bộ trực tuyến</h3>';
+  if (on) {
+    h += '<p>Dự án: <b>' + esc(sync.project) + '</b> · tài khoản ' + esc(sync.email || '') + '<br>' + esc(cloudText()) + (syncSt.err ? '<br>Lỗi: ' + esc(syncSt.err) : '') + '</p>';
+    h += '<button id="yNow" class="pri">Đồng bộ ngay</button><button id="yUp">Đưa gói đang mở lên nhóm</button><button id="yDown">Nạp gói từ nhóm</button><button id="yOff" class="warn">Tắt đồng bộ và đăng xuất</button><button id="yNo">Đóng</button>';
+  } else {
+    var st = 'padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px;width:100%';
+    h += '<p>Nhập thông tin do quản trị nhóm cung cấp (hoặc mở liên kết cấu hình để tự điền).</p>';
+    h += '<input id="yu" style="' + st + '" placeholder="Địa chỉ máy chủ (https://xxxx.supabase.co)" value="' + esc(v.url || '') + '" autocapitalize="off" autocorrect="off">';
+    h += '<input id="yk" style="' + st + '" placeholder="Khóa công khai (anon key)" value="' + esc(v.key || '') + '" autocapitalize="off" autocorrect="off">';
+    h += '<input id="yp" style="' + st + '" placeholder="Mã dự án (ví dụ DOIUNG2)" value="' + esc(v.project || '') + '" autocapitalize="off">';
+    h += '<input id="ye" type="email" style="' + st + '" placeholder="Email đăng nhập" value="' + esc(v.email || '') + '" autocapitalize="off">';
+    h += '<input id="yw" type="password" style="' + st + '" placeholder="Mật khẩu">';
+    h += '<button id="yOn" class="pri">Đăng nhập và bật đồng bộ</button><button id="yNo">Hủy</button>';
+  }
+  dialog(h); $('yNo').onclick = closeDlg;
+  if (on) {
+    $('yNow').onclick = function () { closeDlg(); syncNow(true); };
+    $('yOff').onclick = function () { if (confirm('Tắt đồng bộ? Dữ liệu trên máy vẫn giữ nguyên.')) { sync.on = false; sync.access = sync.refresh = ''; sset(); closeDlg(); header(); toast('Đã tắt đồng bộ'); } };
+    $('yUp').onclick = function () {
+      kvGet('pkg').then(function (j) { if (!j) throw new Error('chưa mở gói nào'); return req('/rest/v1/records?on_conflict=project,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ project: sync.project, kind: 'package', id: 'main', data: j, deleted: false }]) }).then(chk); })
+        .then(function () { closeDlg(); toast('Đã đưa gói lên nhóm'); }).catch(function (e) { toast('Lỗi: ' + e.message); });
+    };
+    $('yDown').onclick = function () {
+      req('/rest/v1/records?project=eq.' + encodeURIComponent(sync.project) + '&kind=eq.package&id=eq.main&select=data').then(chk).then(function (r) { return r.json(); })
+        .then(function (rows) { if (!rows.length) throw new Error('nhóm chưa có gói'); closeDlg(); loadPackage(rows[0].data); }).catch(function (e) { toast('Lỗi: ' + e.message); });
+    };
+  } else {
+    $('yOn').onclick = function () {
+      var u = $('yu').value.trim().replace(/\/+$/, ''), k = $('yk').value.trim(), p = safeProj($('yp').value), em = $('ye').value.trim(), pw = $('yw').value;
+      if (!(/^https:\/\//.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)/.test(u)) || !k || !p || !em || !pw) { toast('Điền đủ 5 mục (địa chỉ phải bắt đầu bằng https://)'); return; }
+      var old = sync; sync = { url: u, key: k, project: p, email: em, on: false, since: (old && old.project === p && old.url === u) ? old.since : '' };
+      toast('Đang đăng nhập…');
+      authReq('password', { email: em, password: pw }).then(function () { sync.on = true; sset(); closeDlg(); header(); toast('Đã bật đồng bộ'); return syncNow(true); })
+        .catch(function (e) { sync = old; toast('Đăng nhập lỗi: ' + e.message); });
+    };
+  }
+}
+$('mSync').onclick = function () { $('menu').classList.add('hide'); syncDialog(); };
 
 // ---------------------------------------------------------------- dữ liệu mẫu (khu vực giả định, chỉ để thử ứng dụng)
 function demo() {
@@ -396,9 +711,10 @@ function demo() {
 // ---------------------------------------------------------------- khởi động
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 resize();
-Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins')]).then(function (r) {
-  edits = r[1] || {}; pins = r[2] || [];
+Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb')]).then(function (r) {
+  edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || [];
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
+syncBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
 })();

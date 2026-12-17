@@ -54,3 +54,14 @@ select{width:100%;padding:11px;border-radius:10px;border:0;background:#ffffff14;
 .pinrow small{display:block;color:var(--mut)}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);background:#000d;color:#fff;padding:10px 16px;border-radius:99px;z-index:30;opacity:0;pointer-events:none;transition:opacity .25s;max-width:88vw;text-align:center}
 #toast.on{opacity:1}
+
+#mbar{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:7;background:var(--panel);border-radius:16px;padding:10px;box-shadow:0 6px 24px #000b}
+#mHud{min-height:22px;margin:0 2px 8px;font-size:14px}
+.mrow{display:flex;gap:6px}
+.mrow button{flex:1;padding:10px 4px;font-size:14px;border:2px solid transparent}
+.mrow button.on{border-color:var(--acc);background:#3b2f8f}
+.snap{display:block;margin:8px 2px 0;font-size:12.5px;color:var(--mut)}
+body.tl #fab{bottom:calc(env(safe-area-inset-bottom) + 150px)}
+
+.popt{display:flex;flex-direction:column;gap:4px;margin-top:8px;font-size:13px;color:var(--mut)}
+.thumbs img.geo{outline:2px solid #22c55e}

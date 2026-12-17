@@ -31,7 +31,17 @@
 <div id="fab">
   <button id="bLoc" class="fb" aria-label="Vị trí của tôi">&#9737;</button>
   <button id="bFit" class="fb" aria-label="Xem toàn bộ">&#9974;</button>
+  <button id="bTool" class="fb" aria-label="Đo vẽ">&#128207;</button>
   <button id="bPin" class="fb red" aria-label="Ghim vướng mắc">&#9873;</button>
+</div>
+
+<div id="mbar" class="hide">
+  <div id="mHud"></div>
+  <div class="mrow">
+    <button data-m="line" class="on">Đường</button><button data-m="poly">Vùng</button>
+    <button id="tUndo">&#8630;</button><button id="tClr">Xóa</button><button id="tSave" class="pri">Lưu</button><button id="tEnd">&#10005;</button>
+  </div>
+  <label class="snap"><input type="checkbox" id="tSnap"> Hút vào đỉnh thửa</label>
 </div>
 
 <section id="sheet" class="hide">
@@ -44,7 +54,8 @@
     <h3>GPMB Hiện trường</h3>
     <button id="mLoad">Nạp gói dữ liệu từ máy tính…</button>
     <button id="mUrl">Nạp gói từ đường dẫn (link)…</button>
-    <button id="mSend" class="pri">Gửi kết quả về máy tính</button>
+    <button id="mSync">Đồng bộ trực tuyến (nhiều người)…</button>
+    <button id="mSend" class="pri">Gửi kết quả về máy tính (file)</button>
     <button id="mPins">Danh sách điểm vướng mắc</button>
     <button id="mDemo">Dữ liệu mẫu để thử</button>
     <button id="mClear" class="warn">Xóa toàn bộ dữ liệu trên máy</button>
