@@ -57,8 +57,8 @@ var me = null, watchId = null;
 function stOf(p) { var e = edits[p.id]; return e && e.status != null ? e.status : (p.status | 0); }
 function noteOf(p) { var e = edits[p.id]; return e && e.note != null ? e.note : (p.note || ''); }
 function ownerOf(p) { var e = edits[p.id]; return e && e.owner != null ? e.owner : (p.owner || ''); }
-function stripE(e) { return { status: e.status, note: e.note, owner: e.owner, phone: e.phone, cccd: e.cccd, addr: e.addr, time: e.time }; }
-function rekey(p) { var e = edits[p.id] || {}; p.key = norm(p.id + ' ' + p.to + ' ' + p.thua + ' ' + ownerOf(p) + ' ' + p.loai + ' ' + (e.phone || '')); }
+function stripE(e) { return { thua: e.thua, status: e.status, note: e.note, owner: e.owner, phone: e.phone, cccd: e.cccd, addr: e.addr, time: e.time }; }
+function rekey(p) { var e = edits[p.id] || {}; if (p.thua0 === undefined) p.thua0 = p.thua; p.thua = e.thua ? e.thua : p.thua0; p.key = norm(p.id + ' ' + p.to + ' ' + p.thua + ' ' + ownerOf(p) + ' ' + p.loai + ' ' + (e.phone || '')); }
 
 function prep(p) {
   var r = p.ring || [], n = r.length; if (n && r[0][0] === r[n - 1][0] && r[0][1] === r[n - 1][1]) n--;
@@ -217,8 +217,10 @@ function toolStart(mode) {
 function toolStop() { if (tool && tool.color) lastColor = tool.color; tool = null; $('mbar').classList.add('hide'); document.body.classList.remove('tl', 'tsplit'); $('tSave').textContent = 'Lưu'; draw(); }
 function toolHud() {
   if (!tool) return; var n = tool.pts.length, t = '';
+  $('tNext').style.display = tool.mode === 'split' ? 'block' : 'none';
   Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.toggle('on', b.getAttribute('data-m') === tool.mode); });
-  if (tool.mode === 'split') t = n < 2 ? 'Tách thửa <b>' + esc(tool.parcel.thua || tool.parcel.id) + '</b>: chạm ' + (n ? 'thêm điểm' : 'từ 2 điểm trở lên') + ' để vẽ đường cắt qua thửa (có thể kéo dài ra ngoài ranh), rồi bấm Tách' : 'Đường cắt dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm · bấm Tách';
+  if (tool.mode === 'split' && (tool.cuts || []).length) t = 'Tách thửa <b>' + esc(tool.parcel.thua || tool.parcel.id) + '</b>: đã có <b>' + tool.cuts.length + '</b> đường cắt' + (n >= 2 ? ' + 1 đường đang vẽ' : '') + '. Chạm để vẽ đường cắt tiếp theo, bấm <b>+ Đường</b> để chốt từng đường, rồi bấm <b>Tách</b>';
+  else if (tool.mode === 'split') t = n < 2 ? 'Tách thửa <b>' + esc(tool.parcel.thua || tool.parcel.id) + '</b>: chạm ' + (n ? 'thêm điểm' : 'từ 2 điểm trở lên') + ' để vẽ đường cắt qua thửa (có thể kéo dài ra ngoài ranh), (giữ và kéo một điểm để chỉnh vị trí), rồi bấm Tách. Muốn chia nhiều thửa: vẽ xong một đường bấm <b>+ Đường</b> rồi vẽ đường khác' : 'Đường cắt dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm · bấm <b>+ Đường</b> để thêm đường cắt khác, hoặc <b>Tách</b>';
   else if (tool.mode === 'merge') { var mp = tool.parcels || []; t = 'Nhập thửa: đang chọn <b>' + mp.map(function (q) { return esc(q.thua || q.id); }).join(' + ') + '</b>. Chạm thêm thửa liền kề để chọn (chạm lại để bỏ), rồi bấm Nhập'; }
   else if (tool.mode === 'rect' || tool.mode === 'circ') {
     var dp = derive();
@@ -237,8 +239,7 @@ function derive() {   // điểm (kinh, vĩ) của hình đang vẽ: chữ nhậ
   if (tool.mode === 'circ' && a.length > 1) { var c = merc(a[0][0], a[0][1]), e = merc(a[1][0], a[1][1]), r = Math.hypot(e[0] - c[0], e[1] - c[1]), o = []; for (var i = 0; i < 48; i++) { var t = i / 48 * 2 * Math.PI; o.push(unmerc(c[0] + r * Math.cos(t), c[1] + r * Math.sin(t))); } return o; }
   return a;
 }
-function toolAdd(px, py) {
-  if (tool.mode === 'merge') { mergeToggle(px, py); return; }
+function snapW(px, py) {
   var x = wx(px), y = wy(py);
   if (opts.snap && pkg) {   // hút vào đỉnh thửa gần nhất (trong 14 px)
     var best = null, bd = 14 * 14;
@@ -248,6 +249,11 @@ function toolAdd(px, py) {
     });
     if (best) { x = best[0]; y = best[1]; }
   }
+  return [x, y];
+}
+function toolAdd(px, py) {
+  if (tool.mode === 'merge') { mergeToggle(px, py); return; }
+  var sp0 = snapW(px, py), x = sp0[0], y = sp0[1];
   if ((tool.mode === 'rect' || tool.mode === 'circ') && tool.pts.length >= 2) tool.pts = [];
   if (tool.mode === 'text') { tool.pts = [unmerc(x, y)]; toolHud(); draw(); toolSave(); return; }
   tool.pts.push(unmerc(x, y)); toolHud(); draw();
@@ -277,8 +283,9 @@ function toolSave() {
 }
 $('bTool').onclick = function () { if (tool) toolStop(); else toolStart('line'); };
 Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.onclick = function () { var m = b.getAttribute('data-m'); if (tool.mode !== m) { tool.mode = m; tool.pts = []; } toolHud(); draw(); }; });
-$('tUndo').onclick = function () { if (tool && tool.pts.length) { tool.pts.pop(); toolHud(); draw(); } };
-$('tClr').onclick = function () { if (tool) { tool.pts = []; toolHud(); draw(); } };
+$('tUndo').onclick = function () { if (!tool) return; if (!tool.pts.length && tool.cuts && tool.cuts.length) tool.pts = tool.cuts.pop(); else tool.pts.pop(); toolHud(); draw(); };
+$('tNext').onclick = function () { if (!tool || tool.mode !== 'split') return; if (tool.pts.length < 2) { toast('Đường cắt cần ít nhất 2 điểm'); return; } (tool.cuts = tool.cuts || []).push(tool.pts); tool.pts = []; toolHud(); draw(); };
+$('tClr').onclick = function () { if (tool) { tool.pts = []; tool.cuts = []; toolHud(); draw(); } };
 $('tSave').onclick = toolSave;
 $('tEnd').onclick = toolStop;
 $('tSnap').onchange = function () { opts.snap = this.checked; saveOpts(); };
@@ -303,6 +310,7 @@ function drawShapes() {
   });
   if (tool && tool.parcels) tool.parcels.forEach(function (q) { var qa = q.pts; g.beginPath(); for (var qi = 0; qi < qa.length; qi += 2) { var qx = X(qa[qi]), qy = Y(qa[qi + 1]); if (qi) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath(); g.fillStyle = '#f9731655'; g.fill(); g.strokeStyle = '#fb923c'; g.lineWidth = 3; g.stroke(); });
   if (tool && tool.parcel) { var qa = tool.parcel.pts; g.beginPath(); for (var qi = 0; qi < qa.length; qi += 2) { var qx = X(qa[qi]), qy = Y(qa[qi + 1]); if (qi) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath(); g.fillStyle = '#facc1530'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3; g.stroke(); }
+  if (tool && tool.cuts && tool.cuts.length) { tool.cuts.forEach(function (c) { pathLL(c, false); g.strokeStyle = '#f43f5e'; g.lineWidth = 3; g.setLineDash([7, 5]); g.stroke(); g.setLineDash([]); }); }
   if (tool && tool.pts.length) {
     var poly2 = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ', dpv = derive(); pathLL(dpv, poly2 && dpv.length > 2);
     if (poly2 && dpv.length > 2) { g.fillStyle = '#f9731633'; g.fill(); }
@@ -311,9 +319,10 @@ function drawShapes() {
     tool.pts.forEach(function (p, i) {
       var m = merc(p[0], p[1]), px = X(m[0]), py = Y(m[1]);
       if (i && tool.mode !== 'circ' && tool.mode !== 'rect') { var q = tool.pts[i - 1], mq = merc(q[0], q[1]), mx = (px + X(mq[0])) / 2, my = (py + Y(mq[1])) / 2, t = fm(hav(q, p)); g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fed7aa'; g.strokeText(t, mx, my - 6); g.fillText(t, mx, my - 6); }
-      g.fillStyle = i === tool.pts.length - 1 ? '#ef4444' : '#fff'; g.strokeStyle = '#ea580c'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 5, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = i === tool.pts.length - 1 ? '#ef4444' : '#fff'; g.strokeStyle = '#ea580c'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, tool.mode === 'split' ? 8 : 6, 0, 7); g.fill(); g.stroke();
     });
   }
+  if (tool && tool.cuts) tool.cuts.forEach(function (c) { c.forEach(function (p) { var m = merc(p[0], p[1]); g.fillStyle = '#fff'; g.strokeStyle = '#f43f5e'; g.lineWidth = 2; g.beginPath(); g.arc(X(m[0]), Y(m[1]), 8, 0, 7); g.fill(); g.stroke(); }); });
 }
 function distSeg(px, py, ax, ay, bx, by) { var dx = bx - ax, dy = by - ay, t = dx * dx + dy * dy ? ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy) : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); }
 function hitShape(px, py) {
@@ -336,7 +345,13 @@ function showShape(sh) {
 }
 
 // ---------------------------------------------------------------- cử chỉ (kéo, chụm hai ngón, chạm chọn thửa)
-var ptrs = {}, anchor = null, tapInfo = null;
+var ptrs = {}, anchor = null, tapInfo = null, drag = null;
+function vertexAt(px, py) {   // đỉnh của đường đang vẽ / đã chốt gần điểm chạm (trong 24 px)
+  if (!tool || tool.parcels || tool.mode === 'text') return null;
+  var lists = [tool.pts].concat(tool.cuts || []), best = null, bd = 24 * 24;
+  lists.forEach(function (arr) { arr.forEach(function (q, i) { var m = merc(q[0], q[1]), dx = X(m[0]) - px, dy = Y(m[1]) - py, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = { arr: arr, i: i }; } }); });
+  return best;
+}
 function pts() { return Object.keys(ptrs).map(function (k) { return ptrs[k]; }); }
 function reAnchor() {
   var a = pts(); if (!a.length) { anchor = null; return; }
@@ -347,18 +362,20 @@ function reAnchor() {
 cv.addEventListener('pointerdown', function (e) {
   cv.setPointerCapture(e.pointerId); ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
   tapInfo = Object.keys(ptrs).length === 1 ? { x: e.clientX, y: e.clientY, t: Date.now(), moved: false } : (tapInfo && (tapInfo.moved = true, tapInfo));
+  if (tool && Object.keys(ptrs).length === 1) { var vh = vertexAt(e.clientX, e.clientY); if (vh) { drag = vh; tapInfo.moved = true; } } else drag = null;
   reAnchor(); $('res').style.display = 'none'; $('q').blur();
 });
 cv.addEventListener('pointermove', function (e) {
   if (!ptrs[e.pointerId]) return; ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
   if (tapInfo && Math.hypot(e.clientX - tapInfo.x, e.clientY - tapInfo.y) > 8) tapInfo.moved = true;
+  if (drag && tool) { var sw = snapW(e.clientX, e.clientY); drag.arr[drag.i] = unmerc(sw[0], sw[1]); toolHud(); scheduleDraw(); return; }
   var a = pts(); if (!anchor || !a.length) return;
   var mx = 0, my = 0; a.forEach(function (p) { mx += p.x; my += p.y; }); mx /= a.length; my /= a.length;
   if (a.length > 1 && anchor.d > 0) { var d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); view.s = Math.max(0.02, Math.min(400, anchor.s * d / anchor.d)); }
   view.cx = anchor.wx - (mx - W / 2) / view.s; view.cy = anchor.wy + (my - H / 2) / view.s; scheduleDraw();
 });
 function up(e) {
-  var was = Object.keys(ptrs).length; delete ptrs[e.pointerId];
+  var was = Object.keys(ptrs).length; delete ptrs[e.pointerId]; if (drag) { drag = null; if (tapInfo) tapInfo.moved = true; draw(); }
   if (was === 1 && tapInfo && !tapInfo.moved && Date.now() - tapInfo.t < 600) tap(e.clientX, e.clientY);
   if (!Object.keys(ptrs).length) tapInfo = null; reAnchor();
 }
@@ -399,7 +416,7 @@ function showSheet() {
   h += '<div class="seg">' + ST.map(function (t, i) { return '<button data-s="' + i + '" class="' + (i === s ? 'on' : '') + '" style="background:' + COL[i] + (i === s ? '' : '55') + '">' + t + '</button>'; }).join('') + '</div>';
   h += '<textarea id="note" placeholder="Ghi chú hiện trường…">' + esc(noteOf(p)) + '</textarea>';
   h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aGallery">&#128193; Ảnh từ máy</button></div><div class="acts"><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button></div>';
-  h += '<div class="acts"><button id="aOwner">&#9998; Chủ hộ</button><button id="aSplit">&#9988; Tách thửa</button><button id="aMeasure">&#128207; Đo</button></div><div class="acts"><button id="aMerge">&#10010; Nhập thửa</button></div>';
+  h += '<div class="acts"><button id="aOwner">&#9998; Chủ hộ</button><button id="aName">&#127991; Số thửa</button><button id="aSplit">&#9988; Tách thửa</button><button id="aMeasure">&#128207; Đo</button></div><div class="acts"><button id="aMerge">&#10010; Nhập thửa</button><button id="aSaveAll">&#11015; Tải ảnh về máy</button></div><div class="acts"><button id="aDossier" class="pri">&#128196; Xuất hồ sơ thửa đất</button></div>';
   if (p.split) h += '<div class="acts"><button id="aUnsplit" class="warn">Hoàn tác tách/nhập thửa</button></div>';
   h += '<div class="popt"><label><input type="checkbox" id="oLoc"' + (opts.photoLoc ? ' checked' : '') + '> Ghi vị trí GPS (tọa độ) của ảnh</label><label><input type="checkbox" id="oStamp"' + (opts.photoStamp ? ' checked' : '') + '> In chữ (thửa, giờ, tọa độ) lên ảnh</label></div>';
   h += '<div class="thumbs" id="thumbs"></div>';
@@ -412,6 +429,9 @@ function showSheet() {
   $('aGallery').onclick = function () { $('fGallery').click(); };
   $('aPin').onclick = function () { pinDialog(p); };
   $('aOwner').onclick = function () { ownerDialog(p); };
+  $('aName').onclick = function () { nameDialog(p); };
+  $('aDossier').onclick = function () { dossierDialog(p); };
+  $('aSaveAll').onclick = function () { savePhotos(p); };
   $('aSplit').onclick = function () { splitStart(p); };
   $('aMeasure').onclick = function () { zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.6); toolStart('line'); };
   $('aMerge').onclick = function () { mergeStart(p); };
@@ -433,7 +453,9 @@ function photoView(x, p) {
   var l = x.loc, h = '<h3>Ảnh thửa ' + esc(p.thua || p.id) + '</h3>' + (x.data ? '<img src="' + x.data + '" style="width:100%;border-radius:10px">' : '<p>Chưa tải được ảnh (cần mạng).</p>');
   h += '<p>' + esc(x.time) + (l ? ' · <b>' + l.lat.toFixed(6) + ', ' + l.lon.toFixed(6) + '</b> (±' + Math.round(l.acc || 0) + ' m' + (l.src === 'parcel' ? ', ước lượng theo tâm thửa' : ', GPS') + ')' : ' · không ghi vị trí') + (x.by ? ' · ' + esc(x.by) : '') + '</p>';
   if (l) h += '<button id="phMap">Xem vị trí chụp trên bản đồ</button>';
+  if (x.data) h += '<button id="phSave" class="pri">Tải ảnh về máy</button>';
   h += '<button id="phDel" class="warn">Xóa ảnh</button><button id="phNo">Đóng</button>'; dialog(h); $('phNo').onclick = closeDlg;
+  if (x.data) $('phSave').onclick = function () { saveBlob(dataToBlob(x.data), x.name || 'anh.jpg'); };
   if (l) $('phMap').onclick = function () { closeDlg(); var m = merc(l.lon, l.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 3); draw(); };
   $('phDel').onclick = function () { if (confirm('Xóa ảnh này?')) { if (x.uid) { tomb.push({ kind: 'photo', id: x.uid, path: x.path }); kvSet('tomb', tomb); schedulePush(); } photoDel(x.id).then(function () { closeDlg(); loadThumbs(p); }); } };
 }
@@ -501,9 +523,29 @@ function splitCalc(p, path) {   // path: các điểm [x,y] theo toạ độ Mer
   var r1 = [Ap].concat(walk(sA, d), [Bp], inner.slice().reverse()), r2 = [Bp].concat(walk(sB, n - d), [Ap], inner);
   return { r1: r1, r2: r2 };
 }
-function kidNames(p) {
-  var t = String(p.thua || p.id), m = /^(.*)\((\d+(?:\.\d+)*)\)$/.exec(t);
-  return m ? [m[1] + '(' + m[2] + '.1)', m[1] + '(' + m[2] + '.2)'] : [t + '(1)', t + '(2)'];
+function kidNames(p, n) {
+  n = n || 2; var t = String(p.thua || p.id), m = /^(.*)\((\d+(?:\.\d+)*)\)$/.exec(t), o = [];
+  for (var i = 1; i <= n; i++) o.push(m ? m[1] + '(' + m[2] + '.' + i + ')' : t + '(' + i + ')');
+  return o;
+}
+function mkPoly(ring) {   // vòng Mercator -> đối tượng đủ trường cho pip/splitCalc
+  var pts = new Float64Array(ring.length * 2), x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+  ring.forEach(function (q, i) { pts[2 * i] = q[0]; pts[2 * i + 1] = q[1]; x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
+  return { pts: pts, bb: [x0, y0, x1, y1] };
+}
+function splitMany(p, paths) {   // nhiều đường cắt: mỗi đường cắt đôi mọi mảnh mà nó cắt qua đúng 2 giao điểm
+  var P = []; for (var i = 0; i < p.pts.length; i += 2) P.push([p.pts[i], p.pts[i + 1]]);
+  var pieces = [P];
+  for (var k = 0; k < paths.length; k++) {
+    var np = [], did = false, lastErr = '';
+    pieces.forEach(function (pc) {
+      var r = splitCalc(mkPoly(pc), paths[k]);
+      if (r.err) { lastErr = r.err; np.push(pc); } else { np.push(r.r1, r.r2); did = true; }
+    });
+    if (!did) return { err: 'Đường cắt số ' + (k + 1) + ' không cắt được mảnh nào. ' + lastErr };
+    pieces = np;
+  }
+  return { rings: pieces };
 }
 function splitStart(p) {
   tool = { mode: 'split', pts: [], parcel: p }; sel = null; selPin = null; selShape = null; hideSheet();
@@ -512,28 +554,28 @@ function splitStart(p) {
   toolHud(); zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.5);
 }
 function splitPreview() {
-  var p = tool.parcel, path = tool.pts.map(function (q) { return merc(q[0], q[1]); });
-  if (path.length < 2) { toast('Chấm ít nhất 2 điểm để vẽ đường cắt'); return; }
-  var r = splitCalc(p, path); if (r.err) { toast(r.err); return; }
-  var rings = [r.r1, r.r2].map(function (a) { return a.map(function (m) { return unmerc(m[0], m[1]); }); }), geo = rings.map(areaOf), tot = geo[0] + geo[1], names = kidNames(p);
-  if (geo[0] < 0.5 || geo[1] < 0.5) { toast('Có phần tách quá nhỏ (dưới 0,5 m²). Hãy vẽ lại đường cắt.'); return; }
+  var p = tool.parcel, paths = (tool.cuts || []).concat(tool.pts.length >= 2 ? [tool.pts] : []).map(function (c) { return c.map(function (q) { return merc(q[0], q[1]); }); });
+  if (!paths.length) { toast('Chấm ít nhất 2 điểm để vẽ đường cắt'); return; }
+  var r = splitMany(p, paths); if (r.err) { toast(r.err); return; }
+  var rings = r.rings.map(function (a) { return a.map(function (m) { return unmerc(m[0], m[1]); }); }), geo = rings.map(areaOf), tot = geo.reduce(function (x, y) { return x + y; }, 0), names = kidNames(p, rings.length), NK = rings.length;
+  if (geo.some(function (v) { return v < 0.5; })) { toast('Có phần tách quá nhỏ (dưới 0,5 m²). Hãy vẽ lại đường cắt.'); return; }
   var kids = rings.map(function (ring, i) {
     var f = geo[i] / tot, rd = function (v) { return Math.round(v * f * 10) / 10; };
     return { id: p.id + '#' + (i + 1), thua: names[i], ring: ring, geo: Math.round(geo[i] * 10) / 10, dtNhan: rd(p.dtNhan || 0), dtThuHoi: rd(p.dtThuHoi || 0), dtConLai: rd(p.dtConLai || 0), owner: ownerOf(p), status: stOf(p) };
   });
   var h = '<h3>Tách thửa ' + esc(p.thua || p.id) + '</h3><p>Diện tích theo ranh trên bản đồ: ' + f1(tot) + ' m²</p>';
   kids.forEach(function (k) { h += '<div class="pinrow"><div><b>' + esc(k.thua) + '</b><small>DT theo ranh ' + f1(k.geo) + ' m² · DT nhãn tạm tính ' + f1(k.dtNhan) + ' m² (chia theo tỷ lệ diện tích)</small></div></div>'; });
-  h += '<p>Mỗi thửa mới giữ chủ, loại đất, trạng thái của thửa gốc và có ghi chú, ảnh, trạng thái riêng. Diện tích chính thức sẽ tính lại trên máy tính.</p>' + bakeBox(p) + '<button id="spOk" class="pri">Xác nhận tách thành 2 thửa</button><button id="spRe">Vẽ lại đường cắt</button><button id="spNo">Hủy tách</button>';
+  h += '<p>Mỗi thửa mới giữ chủ, loại đất, trạng thái của thửa gốc và có ghi chú, ảnh, trạng thái riêng. Diện tích chính thức sẽ tính lại trên máy tính.</p>' + bakeBox(p) + '<button id="spOk" class="pri">Xác nhận tách thành ' + NK + ' thửa</button><button id="spRe">Vẽ lại đường cắt</button><button id="spNo">Hủy tách</button>';
   dialog(h);
   $('spNo').onclick = function () { closeDlg(); toolStop(); };
   $('spRe').onclick = function () { closeDlg(); tool.pts = []; toolHud(); draw(); };
   $('spOk').onclick = function () {
-    var e0 = edits[p.id], sp = { id: 'T' + Date.now() + Math.floor(Math.random() * 1000), parent: p.id, line: tool.pts.slice(), time: stamp(), kids: kids, _d: ++dirtySeq };
+    var e0 = edits[p.id], sp = { id: 'T' + Date.now() + Math.floor(Math.random() * 1000), parent: p.id, line: (paths[0] || []).map(function (m) { return unmerc(m[0], m[1]); }), lines: paths.map(function (c) { return c.map(function (m) { return unmerc(m[0], m[1]); }); }), time: stamp(), kids: kids, _d: ++dirtySeq };
     splits.push(sp);
     if (e0 && (e0.phone || e0.cccd || e0.addr)) kids.forEach(function (k) { edits[k.id] = { phone: e0.phone, cccd: e0.cccd, addr: e0.addr, time: stamp(), _d: ++dirtySeq }; });
     var bk = !!($('bake') && $('bake').checked);
     kvSet('splits', splits); kvSet('edits', edits); closeDlg(); toolStop(); applySplits(); chips(); header(); draw(); schedulePush();
-    var fin = function () { toast('Đã tách thành ' + kids[0].thua + ' và ' + kids[1].thua + (bk ? ' (đã ghi vào gói gốc)' : '')); if (byId[kids[0].id]) select(byId[kids[0].id], false); };
+    var fin = function () { toast('Đã tách thành ' + kids.map(function (k) { return k.thua; }).join(', ') + (bk ? ' (đã ghi vào gói gốc)' : '')); if (byId[kids[0].id]) select(byId[kids[0].id], false); };
     if (bk) bake(sp, [p.id]).then(fin); else fin();
   };
 }
@@ -669,6 +711,92 @@ function mergePreview() {
 }
 function unionSafe(a, b) { try { return unionRings(a, b); } catch (e) { return { err: String(e) }; } }
 
+// ---------------------------------------------------------------- sửa số thửa, tải ảnh, xuất hồ sơ
+function nameDialog(p) {
+  var h = '<h3>Sửa số thửa</h3><p>Số thửa trong hồ sơ gốc: <b>' + esc(p.thua0 !== undefined ? p.thua0 : p.thua) + '</b></p>';
+  h += '<input id="nmV" style="' + INP + '" placeholder="Số thửa mới" value="' + esc(p.thua || '') + '" autocomplete="off">';
+  h += '<button id="nmOk" class="pri">Lưu</button>' + (p.thua0 !== undefined && p.thua !== p.thua0 ? '<button id="nmRs">Dùng lại số gốc</button>' : '') + '<button id="nmNo">Hủy</button>';
+  dialog(h); $('nmNo').onclick = closeDlg;
+  var go = function (v) { setEdit(p, { thua: v === p.thua0 ? null : v }); closeDlg(); if (sel === p) showSheet(); toast('Đã đổi số thửa'); };
+  $('nmOk').onclick = function () {
+    var v = $('nmV').value.trim(); if (!v) { toast('Chưa nhập số thửa'); return; }
+    var dup = pkg.parcels.some(function (q) { return q !== p && String(q.thua) === v && String(q.to || '') === String(p.to || ''); });
+    if (dup && !confirm('Đã có thửa số ' + v + ' trong tờ này. Vẫn dùng số này?')) return;
+    go(v);
+  };
+  if ($('nmRs')) $('nmRs').onclick = function () { go(p.thua0); };
+}
+function saveBlob(blob, name) {
+  try {
+    var f = new File([blob], name, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f], title: name }).catch(function () { });
+  } catch (e) { }
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000); return Promise.resolve();
+}
+function photosOf(p) {
+  return photoAll().then(function (all) {
+    var mine = all.filter(function (x) { return x.parcel === p.id || (p.anc || []).indexOf(x.parcel) >= 0; });
+    return Promise.all(mine.map(function (x) { return x.data ? x : fetchPhotoData(x).catch(function () { return x; }); })).then(function () { return photoAll(); }).then(function (a2) {
+      return a2.filter(function (x) { return (x.parcel === p.id || (p.anc || []).indexOf(x.parcel) >= 0) && x.data; });
+    });
+  });
+}
+function dataBlob(d) { return dataToBlob(d); }
+function savePhotos(p) {
+  photosOf(p).then(function (ph) {
+    if (!ph.length) { toast('Thửa này chưa có ảnh'); return; }
+    var files = ph.map(function (x, i) { return new File([dataBlob(x.data)], x.name || ('anh_' + (i + 1) + '.jpg'), { type: 'image/jpeg' }); });
+    if (navigator.canShare && navigator.canShare({ files: files })) { navigator.share({ files: files, title: 'Ảnh thửa ' + (p.thua || p.id) }).catch(function () { }); return; }
+    files.forEach(function (f, i) { setTimeout(function () { saveBlob(f, f.name); }, i * 400); });
+    toast('Đang tải ' + files.length + ' ảnh…');
+  });
+}
+function sketchSvg(p) {
+  var r = ringLL(p); if (r.length < 3) return '';
+  var m = r.map(function (c) { return merc(c[0], c[1]); }), x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+  m.forEach(function (q) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
+  var W = 420, H = 320, pad = 46, k = Math.min((W - 2 * pad) / Math.max(1e-9, x1 - x0), (H - 2 * pad) / Math.max(1e-9, y1 - y0));
+  var X = function (x) { return pad + (x - x0) * k + ((W - 2 * pad) - (x1 - x0) * k) / 2; }, Y = function (y) { return H - pad - (y - y0) * k - ((H - 2 * pad) - (y1 - y0) * k) / 2; };
+  var d = m.map(function (q, i) { return (i ? 'L' : 'M') + X(q[0]).toFixed(1) + ' ' + Y(q[1]).toFixed(1); }).join('') + 'Z', t = '';
+  for (var i = 0; i < r.length; i++) {
+    var j = (i + 1) % r.length, len = lenOf([r[i], r[j]], false); if (len < 1) continue;
+    var mx = (X(m[i][0]) + X(m[j][0])) / 2, my = (Y(m[i][1]) + Y(m[j][1])) / 2;
+    t += '<text x="' + mx.toFixed(1) + '" y="' + my.toFixed(1) + '" font-size="10" fill="#b45309" text-anchor="middle" stroke="#fff" stroke-width="3" paint-order="stroke">' + len.toFixed(1) + '</text>';
+  }
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:520px;border:1px solid #ccc;background:#fafafa"><path d="' + d + '" fill="#fde68a" fill-opacity=".6" stroke="#b45309" stroke-width="2"/>' + t +
+    '<text x="' + (W - 22) + '" y="22" font-size="13" text-anchor="middle" fill="#333">&#8593;B</text><text x="10" y="' + (H - 10) + '" font-size="10" fill="#555">Số trên cạnh: chiều dài (m)</text></svg>';
+}
+function dossierHtml(p, ph) {
+  var e = edits[p.id] || {}, rl = ringLL(p), gA = rl.length > 2 ? areaOf(rl) : 0, gP = rl.length > 2 ? lenOf(rl, true) : 0, ll = unmerc(p.c[0], p.c[1]), s = stOf(p);
+  var my = pins.filter(function (q) { return q.parcel === p.id || q.parcel === (p.thua0 !== undefined ? p.thua0 : p.thua) && false; });
+  var row = function (a, b) { return '<tr><th>' + a + '</th><td>' + b + '</td></tr>'; };
+  var h = '<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hồ sơ thửa ' + esc(p.thua || p.id) + '</title><style>' +
+    'body{font:14px/1.45 -apple-system,Segoe UI,Arial,sans-serif;max-width:780px;margin:0 auto;padding:18px;color:#111}h1{font-size:20px;text-align:center;margin:4px 0}h2{font-size:15px;border-bottom:2px solid #6d28d9;padding-bottom:3px;margin:18px 0 8px;color:#4c1d95}' +
+    'table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top}th{width:34%;background:#f3f0ff;font-weight:600}.st span{display:inline-block;padding:4px 10px;margin:2px;border-radius:14px;background:#eee;color:#666}.st span.on{background:#6d28d9;color:#fff;font-weight:700}' +
+    '.ph{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.ph figure{margin:0;break-inside:avoid}.ph img{width:100%;border-radius:6px}figcaption{font-size:12px;color:#555}.sub{text-align:center;color:#555}@media print{body{padding:0}}</style></head><body>';
+  h += '<h1>HỒ SƠ THỬA ĐẤT</h1><div class="sub">Tờ ' + esc(p.to || '-') + ' · Thửa <b>' + esc(p.thua || p.id) + '</b>' + (p.thua0 !== undefined && p.thua !== p.thua0 ? ' (số gốc ' + esc(p.thua0) + ')' : '') + (p.split ? ' · thửa tách/nhập' : '') + '</div>';
+  h += '<h2>1. Chủ sử dụng</h2><table>' + row('Họ tên', esc(ownerOf(p) || '(chưa rõ)')) + row('Số điện thoại', esc(e.phone || '')) + row('CCCD / CMND', esc(e.cccd || '')) + row('Địa chỉ thường trú', esc(e.addr || '')) + '</table>';
+  h += '<h2>2. Thửa đất</h2><table>' + row('Loại đất', esc(p.loai || '-')) + row('Diện tích theo hồ sơ (nhãn)', f1(p.dtNhan) + ' m²') + row('Diện tích thu hồi', '<b>' + f1(p.dtThuHoi) + ' m²</b>') + row('Diện tích còn lại', f1(p.dtConLai) + ' m²') +
+    row('Diện tích theo ranh trên bản đồ', f1(gA) + ' m²') + row('Chu vi', f1(gP) + ' m') + row('Vị trí (WGS84)', ll[1].toFixed(6) + ', ' + ll[0].toFixed(6)) + '</table>';
+  h += '<h2>3. Sơ đồ thửa</h2>' + sketchSvg(p);
+  h += '<h2>4. Tiến độ</h2><div class="st">' + ST.map(function (t, i) { return '<span class="' + (i === s ? 'on' : '') + '">' + esc(t) + '</span>'; }).join('') + '</div><p>Ghi chú: ' + (esc(noteOf(p)) || '<i>không</i>') + '</p>' + (e.time ? '<p style="color:#666">Cập nhật lần cuối: ' + esc(e.time) + '</p>' : '');
+  if (my.length) h += '<h2>5. Vướng mắc</h2><table>' + my.map(function (q) { return row(esc(q.type) + '<br><small>' + esc(q.time) + '</small>', esc(q.note || '')); }).join('') + '</table>';
+  h += '<h2>' + (my.length ? '6' : '5') + '. Ảnh hiện trường (' + ph.length + ')</h2>' + (ph.length ? '<div class="ph">' + ph.map(function (x) { var l = x.loc; return '<figure><img src="' + x.data + '"><figcaption>' + esc(x.time) + (l ? ' · ' + l.lat.toFixed(6) + ', ' + l.lon.toFixed(6) : '') + '</figcaption></figure>'; }).join('') + '</div>' : '<p><i>Chưa có ảnh.</i></p>');
+  h += '<p style="margin-top:24px;color:#777;font-size:12px">Xuất ngày ' + esc(stamp()) + ' từ ứng dụng GPMB hiện trường. Số liệu diện tích theo ranh chỉ mang tính tham khảo, không thay thế số liệu đo đạc chính thức.</p></body></html>';
+  return h;
+}
+function dossierDialog(p) {
+  toast('Đang tạo hồ sơ…');
+  photosOf(p).then(function (ph) {
+    var html = dossierHtml(p, ph), blob = new Blob([html], { type: 'text/html' }), nm = 'HoSo_To' + (p.to || 'x') + '_Thua' + String(p.thua || p.id).replace(/[^\w.-]/g, '_') + '.html';
+    dialog('<h3>Hồ sơ thửa ' + esc(p.thua || p.id) + '</h3><p>Gồm thông tin chủ hộ, diện tích, sơ đồ thửa có chiều dài cạnh, tiến độ, ghi chú và ' + ph.length + ' ảnh.</p><button id="dsSave" class="pri">Lưu / chia sẻ file hồ sơ (.html)</button><button id="dsOpen">Mở để in hoặc lưu PDF</button><button id="dsNo">Đóng</button>');
+    $('dsNo').onclick = closeDlg;
+    $('dsSave').onclick = function () { saveBlob(blob, nm); };
+    $('dsOpen').onclick = function () { var u = URL.createObjectURL(blob), w = window.open(u, '_blank'); if (!w) saveBlob(blob, nm); };
+  });
+}
+
 // ---------------------------------------------------------------- ảnh
 function getLoc(p, cb) {
   if (!opts.photoLoc) { cb(null); return; }
@@ -679,9 +807,7 @@ function getLoc(p, cb) {
   navigator.geolocation.getCurrentPosition(function (pos) { if (done) return; done = true; clearTimeout(tm); cb({ lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy || 0, src: 'gps' }); },
     function () { if (done) return; done = true; clearTimeout(tm); cb(parcelLoc()); }, { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 });
 }
-$('fPhoto').onchange = function () {
-  var f = this.files && this.files[0]; this.value = ''; if (!f || !sel) return; var p = sel;
-  toast(opts.photoLoc ? 'Đang lấy vị trí và lưu ảnh…' : 'Đang lưu ảnh…');
+function addPhotoFile(p, f, done) {
   var rd = new FileReader();
   rd.onload = function () {
     var im = new Image(); im.onload = function () {
@@ -694,13 +820,19 @@ $('fPhoto').onchange = function () {
           cx2.fillStyle = '#fff'; cx2.font = 'bold ' + fs + 'px sans-serif'; cx2.textBaseline = 'top'; lines.forEach(function (ln, i) { cx2.fillText(ln, 8, c.height - hh + 6 + i * fs * 1.5); });
         }
         var uid = 'ph' + Date.now() + Math.floor(Math.random() * 1000);
-        photoAdd({ uid: uid, parcel: p.id, time: t, name: 'anh_' + p.id.replace(/[^\w]/g, '_') + '_' + uid + '.jpg', data: c.toDataURL('image/jpeg', 0.72), loc: loc, up: 0 }).then(function () { toast(loc ? 'Đã lưu ảnh kèm vị trí' : 'Đã lưu ảnh'); loadThumbs(p); schedulePush(); });
+        photoAdd({ uid: uid, parcel: p.id, time: t, name: 'anh_' + p.id.replace(/[^\w]/g, '_') + '_' + uid + '.jpg', data: c.toDataURL('image/jpeg', 0.72), loc: loc, up: 0 }).then(function () { done(); });
       });
     }; im.src = rd.result;
   };
   rd.readAsDataURL(f);
+}
+$('fPhoto').onchange = function () {
+  var fs = Array.prototype.slice.call(this.files || []); this.value = ''; if (!fs.length || !sel) return; var p = sel, n = 0;
+  toast((opts.photoLoc ? 'Đang lấy vị trí và lưu ' : 'Đang lưu ') + fs.length + ' ảnh…');
+  var chain = Promise.resolve();
+  fs.forEach(function (f) { chain = chain.then(function () { return new Promise(function (ok) { addPhotoFile(p, f, function () { n++; ok(); }); }); }); });
+  chain.then(function () { toast('Đã lưu ' + n + ' ảnh' + (opts.photoLoc ? ' kèm vị trí' : '')); if (sel === p) loadThumbs(p); schedulePush(); });
 };
-
 $('fGallery').onchange = $('fPhoto').onchange;
 
 // ---------------------------------------------------------------- ghim vướng mắc
@@ -885,7 +1017,7 @@ function pullAll() {
     function eq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
     function apply(r) {
       var d = r.data || {}, i;
-      if (r.kind === 'edit') { var e = edits[r.id]; if (e && e._d) return; if (r.deleted) return; var n = { status: d.status, note: d.note, owner: d.owner, phone: d.phone, cccd: d.cccd, addr: d.addr, time: d.time, by: r.updated_by }; if (!e || e.status !== n.status || e.note !== n.note || e.owner !== n.owner || e.phone !== n.phone || e.cccd !== n.cccd || e.addr !== n.addr) changed++; edits[r.id] = n; if (byId[r.id]) rekey(byId[r.id]); }
+      if (r.kind === 'edit') { var e = edits[r.id]; if (e && e._d) return; if (r.deleted) return; var n = { thua: d.thua, status: d.status, note: d.note, owner: d.owner, phone: d.phone, cccd: d.cccd, addr: d.addr, time: d.time, by: r.updated_by }; if (!e || e.status !== n.status || e.thua !== n.thua || e.note !== n.note || e.owner !== n.owner || e.phone !== n.phone || e.cccd !== n.cccd || e.addr !== n.addr) changed++; edits[r.id] = n; if (byId[r.id]) rekey(byId[r.id]); }
       else if (r.kind === 'pin' || r.kind === 'shape' || r.kind === 'split') {
         var arr = r.kind === 'pin' ? pins : r.kind === 'shape' ? shapes : splits, k = -1; if (r.kind === 'split') splitChg = true; for (i = 0; i < arr.length; i++) if (arr[i].id === r.id) k = i;
         if (k >= 0 && arr[k]._d) return;
