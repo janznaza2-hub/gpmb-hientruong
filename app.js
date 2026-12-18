@@ -83,6 +83,7 @@ function pip(p, x, y) {
 }
 function setPkg(p) {
   pkg = p; byId = {};
+  if (p.steps && p.steps.length === 5) ST = p.steps.map(String); else ST = ['Chưa kiểm kê', 'Đã kiểm kê', 'Đã họp dân', 'Đã chi trả', 'Đã bàn giao'];
   (pkg.parcels || []).forEach(function (q) { q.id = String(q.id); prep(q); });
   pkg.all = (pkg.parcels || []).filter(function (q) { return q.pts.length >= 6; }); applySplits(true);
   (pkg.ranh || []).forEach(function (rg, i) { var a = []; rg.forEach(function (pt) { a.push(merc(pt[0], pt[1])); }); pkg.ranh[i] = { pts: a }; });
@@ -209,20 +210,35 @@ function areaOf(ll) {
 }
 function fm(v) { return v >= 1000 ? (v / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' km' : v.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' m'; }
 function fa(v) { return v >= 10000 ? v.toLocaleString('vi-VN', { maximumFractionDigits: 0 }) + ' m² (' + (v / 10000).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' ha)' : v.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' m²'; }
+var lastColor = '';
 function toolStart(mode) {
-  tool = { mode: mode, pts: [] }; sel = null; selPin = null; selShape = null; hideSheet(); $('mbar').classList.remove('hide'); document.body.classList.add('tl'); toolHud(); draw();
+  tool = { mode: mode, pts: [], color: lastColor }; sel = null; selPin = null; selShape = null; hideSheet(); $('mbar').classList.remove('hide'); document.body.classList.add('tl'); toolHud(); draw();
 }
-function toolStop() { tool = null; $('mbar').classList.add('hide'); document.body.classList.remove('tl', 'tsplit'); $('tSave').textContent = 'Lưu'; draw(); }
+function toolStop() { if (tool && tool.color) lastColor = tool.color; tool = null; $('mbar').classList.add('hide'); document.body.classList.remove('tl', 'tsplit'); $('tSave').textContent = 'Lưu'; draw(); }
 function toolHud() {
   if (!tool) return; var n = tool.pts.length, t = '';
   Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.toggle('on', b.getAttribute('data-m') === tool.mode); });
   if (tool.mode === 'split') t = n < 2 ? 'Tách thửa <b>' + esc(tool.parcel.thua || tool.parcel.id) + '</b>: chạm ' + (n ? 'thêm điểm' : 'từ 2 điểm trở lên') + ' để vẽ đường cắt qua thửa (có thể kéo dài ra ngoài ranh), rồi bấm Tách' : 'Đường cắt dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm · bấm Tách';
+  else if (tool.mode === 'merge') { var mp = tool.parcels || []; t = 'Nhập thửa: đang chọn <b>' + mp.map(function (q) { return esc(q.thua || q.id); }).join(' + ') + '</b>. Chạm thêm thửa liền kề để chọn (chạm lại để bỏ), rồi bấm Nhập'; }
+  else if (tool.mode === 'rect' || tool.mode === 'circ') {
+    var dp = derive();
+    if (!n) t = tool.mode === 'rect' ? 'Chạm 2 góc đối diện của hình chữ nhật' : 'Chạm tâm rồi chạm một điểm trên đường tròn';
+    else if (n < 2) t = tool.mode === 'rect' ? 'Chạm góc đối diện' : 'Chạm điểm trên đường tròn';
+    else t = tool.mode === 'rect' ? 'Chu vi <b>' + fm(lenOf(dp, true)) + '</b> · Diện tích <b>' + fa(areaOf(dp)) + '</b>' : 'Bán kính <b>' + fm(hav(tool.pts[0], tool.pts[1])) + '</b> · Diện tích <b>' + fa(areaOf(dp)) + '</b>';
+  }
+  else if (tool.mode === 'text') t = 'Chạm vào bản đồ nơi cần đặt chữ';
   else if (!n) t = tool.mode === 'poly' ? 'Chạm lên bản đồ để chấm các đỉnh của vùng' : 'Chạm lên bản đồ để chấm các điểm của đường';
   else if (tool.mode === 'poly') t = 'Chu vi <b>' + fm(lenOf(tool.pts, true)) + '</b>' + (n >= 3 ? ' · Diện tích <b>' + fa(areaOf(tool.pts)) + '</b>' : ' · cần thêm ' + (3 - n) + ' điểm');
   else t = 'Dài <b>' + fm(lenOf(tool.pts, false)) + '</b> · ' + n + ' điểm';
   $('mHud').innerHTML = t;
 }
+function derive() {   // điểm (kinh, vĩ) của hình đang vẽ: chữ nhật / tròn suy ra từ 2 điểm chạm
+  var a = tool.pts; if (tool.mode === 'rect' && a.length > 1) { var m0 = merc(a[0][0], a[0][1]), m1 = merc(a[1][0], a[1][1]); return [unmerc(m0[0], m0[1]), unmerc(m1[0], m0[1]), unmerc(m1[0], m1[1]), unmerc(m0[0], m1[1])]; }
+  if (tool.mode === 'circ' && a.length > 1) { var c = merc(a[0][0], a[0][1]), e = merc(a[1][0], a[1][1]), r = Math.hypot(e[0] - c[0], e[1] - c[1]), o = []; for (var i = 0; i < 48; i++) { var t = i / 48 * 2 * Math.PI; o.push(unmerc(c[0] + r * Math.cos(t), c[1] + r * Math.sin(t))); } return o; }
+  return a;
+}
 function toolAdd(px, py) {
+  if (tool.mode === 'merge') { mergeToggle(px, py); return; }
   var x = wx(px), y = wy(py);
   if (opts.snap && pkg) {   // hút vào đỉnh thửa gần nhất (trong 14 px)
     var best = null, bd = 14 * 14;
@@ -232,16 +248,31 @@ function toolAdd(px, py) {
     });
     if (best) { x = best[0]; y = best[1]; }
   }
+  if ((tool.mode === 'rect' || tool.mode === 'circ') && tool.pts.length >= 2) tool.pts = [];
+  if (tool.mode === 'text') { tool.pts = [unmerc(x, y)]; toolHud(); draw(); toolSave(); return; }
   tool.pts.push(unmerc(x, y)); toolHud(); draw();
 }
+function textSave() {
+  var pt = tool.pts[0]; if (!pt) return;
+  dialog('<h3>Đặt chữ trên bản đồ</h3><input id="shl" placeholder="Nội dung chữ" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px"><button id="shOk" class="pri">Lưu</button><button id="shNo">Hủy</button>');
+  $('shNo').onclick = function () { closeDlg(); tool.pts = []; toolHud(); draw(); };
+  $('shOk').onclick = function () {
+    var v = $('shl').value.trim(); if (!v) { toast('Chưa nhập chữ'); return; }
+    shapes.push({ id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: 'text', pts: [pt], color: tool.color || '', label: v, time: stamp(), _d: ++dirtySeq });
+    kvSet('shapes', shapes); closeDlg(); tool.pts = []; toolHud(); draw(); toast('Đã đặt chữ'); header(); schedulePush();
+  };
+}
 function toolSave() {
-  if (!tool) return; if (tool.mode === 'split') { splitPreview(); return; } var poly = tool.mode === 'poly', n = tool.pts.length;
-  if (n < (poly ? 3 : 2)) { toast('Chưa đủ điểm để lưu'); return; }
-  dialog('<h3>Lưu ' + (poly ? 'vùng' : 'đường') + ' vừa vẽ</h3><p>' + (poly ? 'Chu vi ' + fm(lenOf(tool.pts, true)) + ' · Diện tích ' + fa(areaOf(tool.pts)) : 'Chiều dài ' + fm(lenOf(tool.pts, false))) + '</p><input id="shl" placeholder="Nhãn (ví dụ: Đường tạm, Ranh sửa…)" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px"><button id="shOk" class="pri">Lưu</button><button id="shNo">Hủy</button>');
+  if (!tool) return; if (tool.mode === 'split') { splitPreview(); return; } if (tool.mode === 'merge') { mergePreview(); return; }
+  if (tool.mode === 'text') { textSave(); return; }
+  var poly = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ', n = tool.pts.length, pp = derive();
+  if ((tool.mode === 'rect' || tool.mode === 'circ') && n < 2) { toast('Chưa đủ điểm để lưu'); return; }
+  if (pp.length < (poly ? 3 : 2)) { toast('Chưa đủ điểm để lưu'); return; }
+  dialog('<h3>Lưu ' + (poly ? 'vùng' : 'đường') + ' vừa vẽ</h3><p>' + (poly ? 'Chu vi ' + fm(lenOf(pp, true)) + ' · Diện tích ' + fa(areaOf(pp)) : 'Chiều dài ' + fm(lenOf(pp, false))) + '</p><input id="shl" placeholder="Nhãn (ví dụ: Đường tạm, Ranh sửa…)" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px"><button id="shOk" class="pri">Lưu</button><button id="shNo">Hủy</button>');
   $('shNo').onclick = closeDlg;
   $('shOk').onclick = function () {
-    var sh = { id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: poly ? 'poly' : 'line', pts: tool.pts.slice(), label: $('shl').value, time: stamp(), _d: ++dirtySeq };
-    shapes.push(sh); kvSet('shapes', shapes); closeDlg(); toolStop(); toast('Đã lưu hình vẽ'); header(); schedulePush();
+    var sh = { id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: poly ? 'poly' : 'line', pts: pp.slice(), color: tool.color || '', label: $('shl').value, time: stamp(), _d: ++dirtySeq };
+    shapes.push(sh); kvSet('shapes', shapes); closeDlg(); var m0 = tool.mode, c0 = tool.color; toolStop(); if (m0 === 'rect' || m0 === 'circ') { toolStart(m0); tool.color = c0; } toast('Đã lưu hình vẽ'); header(); schedulePush();
   };
 }
 $('bTool').onclick = function () { if (tool) toolStop(); else toolStart('line'); };
@@ -252,27 +283,34 @@ $('tSave').onclick = toolSave;
 $('tEnd').onclick = toolStop;
 $('tSnap').onchange = function () { opts.snap = this.checked; saveOpts(); };
 $('tSnap').checked = !!opts.snap;
+Array.prototype.forEach.call($('mbar').querySelectorAll('[data-c]'), function (b) { b.style.background = b.getAttribute('data-c'); b.onclick = function () { if (tool) tool.color = b.getAttribute('data-c'); Array.prototype.forEach.call($('mbar').querySelectorAll('[data-c]'), function (x) { x.classList.toggle('on', x === b); }); }; });
 
 function pathLL(ll, closed) { g.beginPath(); ll.forEach(function (p, i) { var m = merc(p[0], p[1]), px = X(m[0]), py = Y(m[1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); }); if (closed) g.closePath(); }
 function drawShapes() {
   g.lineJoin = 'round'; g.setLineDash([]);
   shapes.forEach(function (sh) {
-    var poly = sh.kind === 'poly', on = sh === selShape; pathLL(sh.pts, poly);
-    if (poly) { g.fillStyle = on ? '#facc1544' : '#22d3ee33'; g.fill(); }
-    g.strokeStyle = on ? '#facc15' : '#22d3ee'; g.lineWidth = on ? 3.5 : 2.5; g.stroke();
+    var poly = sh.kind === 'poly', on = sh === selShape, col = sh.color || '#22d3ee';
+    if (sh.kind === 'text') {
+      var tm = merc(sh.pts[0][0], sh.pts[0][1]); g.font = 'bold 15px -apple-system,sans-serif'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000c'; g.fillStyle = on ? '#facc15' : col;
+      g.strokeText(sh.label || '', X(tm[0]), Y(tm[1])); g.fillText(sh.label || '', X(tm[0]), Y(tm[1])); return;
+    }
+    pathLL(sh.pts, poly);
+    if (poly) { g.globalAlpha = 0.2; g.fillStyle = on ? '#facc15' : col; g.fill(); g.globalAlpha = 1; }
+    g.strokeStyle = on ? '#facc15' : col; g.lineWidth = on ? 3.5 : 2.5; g.stroke();
     var c = sh.pts[Math.floor(sh.pts.length / 2)], m = merc(c[0], c[1]);
     var txt = (sh.label ? sh.label + ' · ' : '') + (poly ? fa(areaOf(sh.pts)) : fm(lenOf(sh.pts, false)));
-    g.font = 'bold 12px -apple-system,sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#a5f3fc'; g.strokeText(txt, X(m[0]), Y(m[1]) - 8); g.fillText(txt, X(m[0]), Y(m[1]) - 8);
+    g.font = 'bold 12px -apple-system,sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#e0f2fe'; g.strokeText(txt, X(m[0]), Y(m[1]) - 8); g.fillText(txt, X(m[0]), Y(m[1]) - 8);
   });
+  if (tool && tool.parcels) tool.parcels.forEach(function (q) { var qa = q.pts; g.beginPath(); for (var qi = 0; qi < qa.length; qi += 2) { var qx = X(qa[qi]), qy = Y(qa[qi + 1]); if (qi) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath(); g.fillStyle = '#f9731655'; g.fill(); g.strokeStyle = '#fb923c'; g.lineWidth = 3; g.stroke(); });
   if (tool && tool.parcel) { var qa = tool.parcel.pts; g.beginPath(); for (var qi = 0; qi < qa.length; qi += 2) { var qx = X(qa[qi]), qy = Y(qa[qi + 1]); if (qi) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath(); g.fillStyle = '#facc1530'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3; g.stroke(); }
   if (tool && tool.pts.length) {
-    var poly2 = tool.mode === 'poly'; pathLL(tool.pts, poly2 && tool.pts.length > 2);
-    if (poly2 && tool.pts.length > 2) { g.fillStyle = '#f9731633'; g.fill(); }
+    var poly2 = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ', dpv = derive(); pathLL(dpv, poly2 && dpv.length > 2);
+    if (poly2 && dpv.length > 2) { g.fillStyle = '#f9731633'; g.fill(); }
     g.strokeStyle = '#fb923c'; g.lineWidth = 2.5; g.setLineDash([7, 5]); g.stroke(); g.setLineDash([]);
     g.font = 'bold 11px -apple-system,sans-serif'; g.textAlign = 'center';
     tool.pts.forEach(function (p, i) {
       var m = merc(p[0], p[1]), px = X(m[0]), py = Y(m[1]);
-      if (i) { var q = tool.pts[i - 1], mq = merc(q[0], q[1]), mx = (px + X(mq[0])) / 2, my = (py + Y(mq[1])) / 2, t = fm(hav(q, p)); g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fed7aa'; g.strokeText(t, mx, my - 6); g.fillText(t, mx, my - 6); }
+      if (i && tool.mode !== 'circ' && tool.mode !== 'rect') { var q = tool.pts[i - 1], mq = merc(q[0], q[1]), mx = (px + X(mq[0])) / 2, my = (py + Y(mq[1])) / 2, t = fm(hav(q, p)); g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fed7aa'; g.strokeText(t, mx, my - 6); g.fillText(t, mx, my - 6); }
       g.fillStyle = i === tool.pts.length - 1 ? '#ef4444' : '#fff'; g.strokeStyle = '#ea580c'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 5, 0, 7); g.fill(); g.stroke();
     });
   }
@@ -280,13 +318,15 @@ function drawShapes() {
 function distSeg(px, py, ax, ay, bx, by) { var dx = bx - ax, dy = by - ay, t = dx * dx + dy * dy ? ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy) : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); }
 function hitShape(px, py) {
   for (var i = shapes.length - 1; i >= 0; i--) {
-    var sh = shapes[i], poly = sh.kind === 'poly', sc = sh.pts.map(function (p) { var m = merc(p[0], p[1]); return [X(m[0]), Y(m[1])]; }), n = sc.length;
+    var sh = shapes[i]; if (sh.kind === 'text') { var tm = merc(sh.pts[0][0], sh.pts[0][1]); if (Math.abs(px - X(tm[0])) < 6 * (sh.label || '').length + 10 && Math.abs(py - Y(tm[1])) < 16) return sh; continue; }
+    var poly = sh.kind === 'poly', sc = sh.pts.map(function (p) { var m = merc(p[0], p[1]); return [X(m[0]), Y(m[1])]; }), n = sc.length;
     for (var j = 0; j < n - (poly ? 0 : 1); j++) { var a = sc[j], b = sc[(j + 1) % n]; if (distSeg(px, py, a[0], a[1], b[0], b[1]) < 14) return sh; }
   }
   return null;
 }
 function showShape(sh) {
   selShape = sh; sel = null; selPin = null; draw(); var poly = sh.kind === 'poly';
+  if (sh.kind === 'text') { var h0 = '<h2>&#9998; Chữ ghi chú</h2><div class="sub">' + esc(sh.time) + '</div><textarea id="shn">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button></div>'; $('sBody').innerHTML = h0; openSheet(); $('shn').onchange = function () { sh.label = this.value; sh._d = ++dirtySeq; kvSet('shapes', shapes); draw(); schedulePush(); toast('Đã lưu'); }; $('shDel').onclick = function () { if (confirm('Xóa chữ này?')) { shapes.splice(shapes.indexOf(sh), 1); tomb.push({ kind: 'shape', id: sh.id }); kvSet('shapes', shapes); kvSet('tomb', tomb); selShape = null; hideSheet(); draw(); schedulePush(); } }; return; }
   var h = '<h2>' + (poly ? '&#9645; Vùng vẽ' : '&#9473; Đường vẽ') + '</h2><div class="sub">' + esc(sh.time) + '</div><div class="kv">' + (poly ? '<div><small>Diện tích</small><b>' + fa(areaOf(sh.pts)) + '</b></div><div><small>Chu vi</small>' + fm(lenOf(sh.pts, true)) + '</div>' : '<div><small>Chiều dài</small><b>' + fm(lenOf(sh.pts, false)) + '</b></div><div><small>Số điểm</small>' + sh.pts.length + '</div>') + '</div>';
   h += '<textarea id="shn" placeholder="Nhãn / ghi chú">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button><button id="shZ">Xem trên bản đồ</button></div>';
   $('sBody').innerHTML = h; openSheet();
@@ -358,9 +398,9 @@ function showSheet() {
   h += '<div><small>DT theo ranh trên bản đồ</small>' + f1(gA) + ' m²</div><div><small>Chu vi</small>' + f1(gP) + ' m</div></div>';
   h += '<div class="seg">' + ST.map(function (t, i) { return '<button data-s="' + i + '" class="' + (i === s ? 'on' : '') + '" style="background:' + COL[i] + (i === s ? '' : '55') + '">' + t + '</button>'; }).join('') + '</div>';
   h += '<textarea id="note" placeholder="Ghi chú hiện trường…">' + esc(noteOf(p)) + '</textarea>';
-  h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button></div>';
-  h += '<div class="acts"><button id="aOwner">&#9998; Chủ hộ</button><button id="aSplit">&#9988; Tách thửa</button><button id="aMeasure">&#128207; Đo</button></div>';
-  if (p.split) h += '<div class="acts"><button id="aUnsplit" class="warn">Hoàn tác tách thửa</button></div>';
+  h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aGallery">&#128193; Ảnh từ máy</button></div><div class="acts"><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button></div>';
+  h += '<div class="acts"><button id="aOwner">&#9998; Chủ hộ</button><button id="aSplit">&#9988; Tách thửa</button><button id="aMeasure">&#128207; Đo</button></div><div class="acts"><button id="aMerge">&#10010; Nhập thửa</button></div>';
+  if (p.split) h += '<div class="acts"><button id="aUnsplit" class="warn">Hoàn tác tách/nhập thửa</button></div>';
   h += '<div class="popt"><label><input type="checkbox" id="oLoc"' + (opts.photoLoc ? ' checked' : '') + '> Ghi vị trí GPS (tọa độ) của ảnh</label><label><input type="checkbox" id="oStamp"' + (opts.photoStamp ? ' checked' : '') + '> In chữ (thửa, giờ, tọa độ) lên ảnh</label></div>';
   h += '<div class="thumbs" id="thumbs"></div>';
   $('sBody').innerHTML = h; openSheet();
@@ -369,10 +409,12 @@ function showSheet() {
   $('oLoc').onchange = function () { opts.photoLoc = this.checked; saveOpts(); if (this.checked && watchId == null) $('bLoc').click(); };
   $('oStamp').onchange = function () { opts.photoStamp = this.checked; saveOpts(); };
   $('aPhoto').onclick = function () { $('fPhoto').click(); };
+  $('aGallery').onclick = function () { $('fGallery').click(); };
   $('aPin').onclick = function () { pinDialog(p); };
   $('aOwner').onclick = function () { ownerDialog(p); };
   $('aSplit').onclick = function () { splitStart(p); };
   $('aMeasure').onclick = function () { zoomBox(p.bb[0], p.bb[1], p.bb[2], p.bb[3], 0.6); toolStart('line'); };
+  $('aMerge').onclick = function () { mergeStart(p); };
   if (p.split) $('aUnsplit').onclick = function () { unsplit(p); };
   $('aGo').onclick = function () { var ll = unmerc(p.c[0], p.c[1]); window.open('https://maps.apple.com/?daddr=' + ll[1] + ',' + ll[0] + '&dirflg=d', '_blank'); };
   loadThumbs(p);
@@ -481,7 +523,7 @@ function splitPreview() {
   });
   var h = '<h3>Tách thửa ' + esc(p.thua || p.id) + '</h3><p>Diện tích theo ranh trên bản đồ: ' + f1(tot) + ' m²</p>';
   kids.forEach(function (k) { h += '<div class="pinrow"><div><b>' + esc(k.thua) + '</b><small>DT theo ranh ' + f1(k.geo) + ' m² · DT nhãn tạm tính ' + f1(k.dtNhan) + ' m² (chia theo tỷ lệ diện tích)</small></div></div>'; });
-  h += '<p>Mỗi thửa mới giữ chủ, loại đất, trạng thái của thửa gốc và có ghi chú, ảnh, trạng thái riêng. Diện tích chính thức sẽ tính lại trên máy tính.</p><button id="spOk" class="pri">Xác nhận tách thành 2 thửa</button><button id="spRe">Vẽ lại đường cắt</button><button id="spNo">Hủy tách</button>';
+  h += '<p>Mỗi thửa mới giữ chủ, loại đất, trạng thái của thửa gốc và có ghi chú, ảnh, trạng thái riêng. Diện tích chính thức sẽ tính lại trên máy tính.</p>' + bakeBox(p) + '<button id="spOk" class="pri">Xác nhận tách thành 2 thửa</button><button id="spRe">Vẽ lại đường cắt</button><button id="spNo">Hủy tách</button>';
   dialog(h);
   $('spNo').onclick = function () { closeDlg(); toolStop(); };
   $('spRe').onclick = function () { closeDlg(); tool.pts = []; toolHud(); draw(); };
@@ -489,24 +531,34 @@ function splitPreview() {
     var e0 = edits[p.id], sp = { id: 'T' + Date.now() + Math.floor(Math.random() * 1000), parent: p.id, line: tool.pts.slice(), time: stamp(), kids: kids, _d: ++dirtySeq };
     splits.push(sp);
     if (e0 && (e0.phone || e0.cccd || e0.addr)) kids.forEach(function (k) { edits[k.id] = { phone: e0.phone, cccd: e0.cccd, addr: e0.addr, time: stamp(), _d: ++dirtySeq }; });
+    var bk = !!($('bake') && $('bake').checked);
     kvSet('splits', splits); kvSet('edits', edits); closeDlg(); toolStop(); applySplits(); chips(); header(); draw(); schedulePush();
-    toast('Đã tách thành ' + kids[0].thua + ' và ' + kids[1].thua); if (byId[kids[0].id]) select(byId[kids[0].id], false);
+    var fin = function () { toast('Đã tách thành ' + kids[0].thua + ' và ' + kids[1].thua + (bk ? ' (đã ghi vào gói gốc)' : '')); if (byId[kids[0].id]) select(byId[kids[0].id], false); };
+    if (bk) bake(sp, [p.id]).then(fin); else fin();
   };
 }
 function applySplits(first) {
   if (!pkg) return; var selId = sel ? sel.id : null, all = (pkg.all || []).slice(), hidden = {}; byId = {};
   all.forEach(function (q) { byId[q.id] = q; });
   var pend = splits.slice(), prog = true;
+  function mkKids(s, par, anc) {
+    (s.kids || []).forEach(function (k) {
+      var q = { id: k.id, to: par.to, thua: k.thua, loai: par.loai, owner: k.owner || par.owner, dtNhan: k.dtNhan, dtThuHoi: k.dtThuHoi, dtConLai: k.dtConLai, status: k.status | 0, note: '', ring: k.ring, split: true, parent: par.id, anc: anc };
+      prep(q); byId[q.id] = q; all.push(q);
+    });
+  }
   while (pend.length && prog) {
     prog = false;
     pend = pend.filter(function (s) {
+      if (s.merge) {
+        var ps = (s.parents || []).map(function (id) { return byId[id]; }); if (!ps.length || ps.some(function (q) { return !q; })) return true;
+        prog = true; if (ps.some(function (q) { return hidden[q.id]; })) return false;
+        var anc = []; ps.forEach(function (q) { anc.push(q.id); (q.anc || []).forEach(function (a) { anc.push(a); }); hidden[q.id] = 1; });
+        mkKids(s, ps[0], anc); return false;
+      }
       var par = byId[s.parent]; if (!par) return true;
       prog = true; if (hidden[par.id]) return false;   // thửa đã bị tách bởi bản ghi khác: bỏ qua bản ghi trùng
-      hidden[par.id] = 1;
-      (s.kids || []).forEach(function (k) {
-        var q = { id: k.id, to: par.to, thua: k.thua, loai: par.loai, owner: k.owner || par.owner, dtNhan: k.dtNhan, dtThuHoi: k.dtThuHoi, dtConLai: k.dtConLai, status: k.status | 0, note: '', ring: k.ring, split: true, parent: par.id, anc: [par.id].concat(par.anc || []) };
-        prep(q); byId[q.id] = q; all.push(q);
-      });
+      hidden[par.id] = 1; mkKids(s, par, [par.id].concat(par.anc || []));
       return false;
     });
   }
@@ -515,14 +567,107 @@ function applySplits(first) {
 }
 function removeSplit(s) {
   var i = splits.indexOf(s); if (i < 0) return; splits.splice(i, 1); tomb.push({ kind: 'split', id: s.id });
-  (s.kids || []).forEach(function (k) { splits.filter(function (x) { return x.parent === k.id; }).forEach(removeSplit); });
+  (s.kids || []).forEach(function (k) { splits.filter(function (x) { return x.parent === k.id || (x.parents || []).indexOf(k.id) >= 0; }).forEach(removeSplit); });
 }
 function unsplit(p) {
   var s = null; splits.forEach(function (x) { (x.kids || []).forEach(function (k) { if (k.id === p.id) s = x; }); }); if (!s) return;
-  if (!confirm('Hoàn tác việc tách thửa ' + (byId[s.parent] ? byId[s.parent].thua : '') + '? Hai thửa con (kể cả ghi chú, trạng thái riêng của chúng) sẽ mất và thửa gốc hiện lại.')) return;
+  if (!confirm(s.merge ? 'Hoàn tác việc nhập thửa ' + p.thua + '? Thửa nhập (kể cả ghi chú, trạng thái riêng) sẽ mất và các thửa gốc hiện lại.' : 'Hoàn tác việc tách thửa ' + (byId[s.parent] ? byId[s.parent].thua : '') + '? Hai thửa con (kể cả ghi chú, trạng thái riêng của chúng) sẽ mất và thửa gốc hiện lại.')) return;
   var par = s.parent; removeSplit(s); kvSet('splits', splits); kvSet('tomb', tomb); applySplits(); chips(); header(); draw(); schedulePush();
   if (byId[par]) select(byId[par], true); else hideSheet();
 }
+
+// ---------------------------------------------------------------- nhập thửa + ghi vào gói gốc
+function bakeBox(p) {
+  var anc = p && (p.split || (p.parts || []).some(function (q) { return q.split; }));
+  return anc ? '' : '<label class="popt" style="display:block;margin:8px 0"><input type="checkbox" id="bake"> Ghi vào gói gốc trên máy (thửa cũ được thay hẳn bằng thửa mới, không hoàn tác được; vẫn gửi về máy tính qua file kết quả)</label>';
+}
+function bake(sp, parentIds) {   // thay thửa cũ bằng thửa mới trong gói gốc lưu trên máy (và đưa lên nhóm nếu đang đồng bộ)
+  return kvGet('pkg').then(function (j) {
+    if (!j) return;
+    var gone = {}; parentIds.forEach(function (id) { gone[String(id)] = 1; });
+    var base = {}; (j.parcels || []).forEach(function (q) { base[String(q.id)] = q; });
+    if (!parentIds.every(function (id) { return base[String(id)]; })) { toast('Không ghi được vào gói gốc (thửa không nằm trong gói gốc)'); return; }
+    var par = base[String(parentIds[0])];
+    j.parcels = j.parcels.filter(function (q) { return !gone[String(q.id)]; });
+    sp.kids.forEach(function (k) { j.parcels.push({ id: k.id, to: par.to, thua: k.thua, loai: par.loai, owner: k.owner || par.owner, dtNhan: k.dtNhan, dtThuHoi: k.dtThuHoi, dtConLai: k.dtConLai, status: k.status | 0, note: '', ring: k.ring }); });
+    sp.baked = true; sp._d = ++dirtySeq; kvSet('splits', splits);
+    return kvSet('pkg', j).then(function () {
+      var v = { cx: view.cx, cy: view.cy, s: view.s }; setPkg(JSON.parse(JSON.stringify(j))); view = v; chips(); header(); draw();
+      if (sync && sync.on) return req('/rest/v1/records?on_conflict=project,kind,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ project: sync.project, kind: 'package', id: 'main', data: j, deleted: false }]) }).then(chk).catch(function (e) { toast('Gói gốc đã sửa trên máy; chưa đưa lên nhóm được: ' + e.message); });
+    });
+  });
+}
+function mergeStart(p) {
+  tool = { mode: 'merge', pts: [], parcels: [p], parcel: null }; sel = null; selPin = null; selShape = null; hideSheet();
+  $('mbar').classList.remove('hide'); document.body.classList.add('tl', 'tsplit'); $('tSave').textContent = 'Nhập';
+  Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.remove('on'); });
+  toolHud(); draw();
+}
+function mergeToggle(px, py) {
+  var x = wx(px), y = wy(py), best = null, ba = 1e30;
+  pkg.parcels.forEach(function (p) { if (x < p.bb[0] || x > p.bb[2] || y < p.bb[1] || y > p.bb[3]) return; if (pip(p, x, y)) { var a = (p.bb[2] - p.bb[0]) * (p.bb[3] - p.bb[1]); if (a < ba) { ba = a; best = p; } } });
+  if (!best) return; var i = tool.parcels.indexOf(best);
+  if (i === 0) { toast('Đây là thửa đang nhập'); return; }
+  if (i > 0) tool.parcels.splice(i, 1); else tool.parcels.push(best);
+  toolHud(); draw();
+}
+function unionRings(A, B) {   // A, B: mảng [x,y] (Mercator). Trả về vòng hợp hoặc { err }
+  var T = 0.04, key = function (p) { return Math.round(p[0] / T) + ',' + Math.round(p[1] / T); };
+  var area = function (r) { var a = 0; for (var i = 0; i < r.length; i++) { var j = (i + 1) % r.length; a += r[i][0] * r[j][1] - r[j][0] * r[i][1]; } return a / 2; };
+  var ccw = function (r) { return area(r) < 0 ? r.slice().reverse() : r; };
+  var dens = function (r, o) {   // chèn đỉnh của vòng kia nằm trên cạnh
+    var out = [];
+    for (var i = 0; i < r.length; i++) {
+      var a = r[i], b = r[(i + 1) % r.length]; out.push(a); var ins = [];
+      o.forEach(function (q) { var dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; if (!L) return; var t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L; if (t <= 0.0001 || t >= 0.9999) return; if (Math.hypot(a[0] + t * dx - q[0], a[1] + t * dy - q[1]) < 0.1) ins.push([t, q]); });
+      ins.sort(function (u, v) { return u[0] - v[0]; }).forEach(function (u) { out.push(u[1]); });
+    }
+    return out;
+  };
+  A = ccw(A); B = ccw(B); var A2 = dens(A, B), B2 = dens(B, A), edges = {}, list = [];
+  var add = function (r) { for (var i = 0; i < r.length; i++) { var a = r[i], b = r[(i + 1) % r.length]; if (key(a) === key(b)) continue; list.push({ a: a, b: b, ka: key(a), kb: key(b), dead: false }); } };
+  add(A2); add(B2); list.forEach(function (e) { edges[e.ka + '>' + e.kb] = e; });
+  var cancel = 0; list.forEach(function (e) { var r = edges[e.kb + '>' + e.ka]; if (r && !r.dead && !e.dead) { r.dead = e.dead = true; cancel++; } });
+  if (!cancel) return { err: 'Hai thửa không có cạnh chung trùng khít, không nhập được' };
+  var left = list.filter(function (e) { return !e.dead; }), start = {}; left.forEach(function (e) { (start[e.ka] = start[e.ka] || []).push(e); });
+  var ring = [], cur = left[0], used = 0, guard = 0;
+  while (cur && guard++ < 100000) {
+    ring.push(cur.a); used++; cur.dead = true; var nx = (start[cur.kb] || []).filter(function (e) { return !e.dead; })[0];
+    if (!nx) break; cur = nx;
+  }
+  if (used !== left.length) return { err: 'Kết quả nhập có lỗ hổng hoặc hai phần rời nhau. Chỉ nhập các thửa liền kề nhau' };
+  return { ring: ring };
+}
+function mergePreview() {
+  var ps = tool.parcels; if (ps.length < 2) { toast('Chạm thêm ít nhất 1 thửa liền kề để nhập'); return; }
+  var ring = ps[0] ? Array.prototype.slice.call(ps[0].pts) : [], acc = []; for (var i = 0; i < ring.length; i += 2) acc.push([ring[i], ring[i + 1]]);
+  var rest = ps.slice(1), prog = true;
+  while (rest.length && prog) {
+    prog = false;
+    for (var k = 0; k < rest.length; k++) {
+      var q = rest[k], qr = []; for (var j = 0; j < q.pts.length; j += 2) qr.push([q.pts[j], q.pts[j + 1]]);
+      var u = unionSafe(acc, qr); if (u.ring) { acc = u.ring; rest.splice(k, 1); prog = true; break; }
+    }
+  }
+  if (rest.length) { var u2 = unionRings(acc, (function () { var q = rest[0], qr = []; for (var j = 0; j < q.pts.length; j += 2) qr.push([q.pts[j], q.pts[j + 1]]); return qr; })()); toast(u2.err || 'Có thửa không liền kề'); return; }
+  var ll = acc.map(function (m) { return unmerc(m[0], m[1]); }), geo = areaOf(ll), sum = function (f) { return Math.round(ps.reduce(function (a, q) { return a + (q[f] || 0); }, 0) * 10) / 10; };
+  var name = ps.map(function (q) { return q.thua || q.id; }).join('+'), p0 = ps[0];
+  var h = '<h3>Nhập ' + ps.length + ' thửa</h3><p>Diện tích theo ranh: ' + f1(geo) + ' m² · DT nhãn cộng: ' + f1(sum('dtNhan')) + ' m² · DT thu hồi cộng: ' + f1(sum('dtThuHoi')) + ' m²</p>' +
+    '<input id="mgN" value="' + esc(name) + '" placeholder="Số thửa mới" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px">' +
+    '<input id="mgO" value="' + esc(ownerOf(p0)) + '" placeholder="Chủ sử dụng" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px;margin-top:8px">' +
+    bakeBox({ parts: ps }) + '<button id="mgOk" class="pri">Xác nhận nhập thành 1 thửa</button><button id="mgNo">Hủy</button>';
+  dialog(h); $('mgNo').onclick = function () { closeDlg(); };
+  $('mgOk').onclick = function () {
+    var nm = $('mgN').value.trim() || name, bk = !!($('bake') && $('bake').checked), id = 'G' + Date.now() + Math.floor(Math.random() * 1000);
+    var kid = { id: id + '#1', thua: nm, ring: ll, geo: Math.round(geo * 10) / 10, dtNhan: sum('dtNhan'), dtThuHoi: sum('dtThuHoi'), dtConLai: sum('dtConLai'), owner: $('mgO').value.trim() || ownerOf(p0), status: stOf(p0) };
+    var sp = { id: id, merge: true, parent: p0.id, parents: ps.map(function (q) { return q.id; }), line: [], time: stamp(), kids: [kid], _d: ++dirtySeq };
+    splits.push(sp); var e0 = edits[p0.id]; if (e0 && (e0.phone || e0.cccd || e0.addr)) edits[kid.id] = { phone: e0.phone, cccd: e0.cccd, addr: e0.addr, time: stamp(), _d: ++dirtySeq };
+    kvSet('splits', splits); kvSet('edits', edits); closeDlg(); toolStop(); applySplits(); chips(); header(); draw(); schedulePush();
+    var fin = function () { toast('Đã nhập thành thửa ' + nm + (bk ? ' (đã ghi vào gói gốc)' : '')); if (byId[kid.id]) select(byId[kid.id], false); };
+    if (bk) bake(sp, sp.parents).then(fin); else fin();
+  };
+}
+function unionSafe(a, b) { try { return unionRings(a, b); } catch (e) { return { err: String(e) }; } }
 
 // ---------------------------------------------------------------- ảnh
 function getLoc(p, cb) {
@@ -555,6 +700,8 @@ $('fPhoto').onchange = function () {
   };
   rd.readAsDataURL(f);
 };
+
+$('fGallery').onchange = $('fPhoto').onchange;
 
 // ---------------------------------------------------------------- ghim vướng mắc
 function pinDialog(p) {

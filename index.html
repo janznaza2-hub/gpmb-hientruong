@@ -38,9 +38,10 @@
 <div id="mbar" class="hide">
   <div id="mHud"></div>
   <div class="mrow">
-    <button data-m="line" class="on">Khoảng cách</button><button data-m="poly">Diện tích</button>
+    <button data-m="line" class="on">Khoảng cách</button><button data-m="poly">Diện tích</button><button data-m="rect">Chữ nhật</button><button data-m="circ">Tròn</button><button data-m="text">Chữ</button>
     <button id="tUndo">&#8630;</button><button id="tClr">Xóa</button><button id="tSave" class="pri">Lưu</button><button id="tEnd">&#10005;</button>
   </div>
+  <div class="cols"><span>Màu:</span><button data-c="#22d3ee"></button><button data-c="#f43f5e"></button><button data-c="#facc15"></button><button data-c="#22c55e"></button><button data-c="#ffffff"></button></div>
   <label class="snap"><input type="checkbox" id="tSnap"> Hút vào đỉnh thửa</label>
 </div>
 
@@ -67,6 +68,7 @@
 
 <div id="dlg" class="hide"><div class="mbox" id="dBody"></div></div>
 <div id="toast"></div>
+<input id="fGallery" type="file" accept="image/*" hidden>
 <input id="fPhoto" type="file" accept="image/*" capture="environment" hidden>
 <script src="app.js"></script>
 </body>
