@@ -711,6 +711,35 @@ function mergePreview() {
 }
 function unionSafe(a, b) { try { return unionRings(a, b); } catch (e) { return { err: String(e) }; } }
 
+// ---------------------------------------------------------------- VN-2000 (cùng công thức với máy tính: Helmert 7 tham số + Transverse Mercator k=0,9999)
+var VN = (function () {
+  var A = 6378137.0, F = 1 / 298.257223563, K0 = 0.9999, FE = 500000, AS = Math.PI / 180 / 3600, E2 = F * (2 - F);
+  var TX = -191.90441429, TY = -39.30318279, TZ = -111.45032835, RX = 0.00928836 * AS, RY = -0.01975479 * AS, RZ = 0.00427372 * AS, SC = 0.252906278e-6;
+  var N3 = F / (2 - F), AA = A / (1 + N3) * (1 + N3 * N3 / 4 + Math.pow(N3, 4) / 64);
+  var Al = [N3 / 2 - 2 * N3 * N3 / 3 + 5 * Math.pow(N3, 3) / 16 + 41 * Math.pow(N3, 4) / 180, 13 * N3 * N3 / 48 - 3 * Math.pow(N3, 3) / 5 + 557 * Math.pow(N3, 4) / 1440, 61 * Math.pow(N3, 3) / 240 - 103 * Math.pow(N3, 4) / 140, 49561 * Math.pow(N3, 4) / 161280];
+  function atanh(x) { return 0.5 * Math.log((1 + x) / (1 - x)); }
+  function ecef(lat, lon) { var s = Math.sin(lat), c = Math.cos(lat), n = A / Math.sqrt(1 - E2 * s * s); return [n * c * Math.cos(lon), n * c * Math.sin(lon), n * (1 - E2) * s]; }
+  function fromEcef(x, y, z) { var lon = Math.atan2(y, x), p = Math.sqrt(x * x + y * y), lat = Math.atan2(z, p * (1 - E2)); for (var i = 0; i < 8; i++) { var s = Math.sin(lat), n = A / Math.sqrt(1 - E2 * s * s); lat = Math.atan2(z + E2 * n * s, p); } return [lat, lon]; }
+  // WGS84 (độ) -> { x: Bắc (X, 7 chữ số), y: Đông (Y, 6 chữ số) } theo kinh tuyến trục cm (độ)
+  function fromWgs(latDeg, lonDeg, cm) {
+    var e = ecef(latDeg * Math.PI / 180, lonDeg * Math.PI / 180), x1 = (e[0] - TX) / (1 + SC), y1 = (e[1] - TY) / (1 + SC), z1 = (e[2] - TZ) / (1 + SC);
+    var g = fromEcef(x1 + RZ * y1 - RY * z1, -RZ * x1 + y1 + RX * z1, RY * x1 - RX * y1 + z1), lat = g[0], lon = g[1];
+    var dl = lon - cm * Math.PI / 180, sn = Math.sin(lat), q = 2 * Math.sqrt(N3) / (1 + N3), t = Math.sinh(atanh(sn) - q * atanh(q * sn)), xi1 = Math.atan2(t, Math.cos(dl)), eta1 = atanh(Math.sin(dl) / Math.sqrt(1 + t * t)), xi = xi1, eta = eta1;
+    for (var j = 1; j <= 4; j++) { xi += Al[j - 1] * Math.sin(2 * j * xi1) * Math.cosh(2 * j * eta1); eta += Al[j - 1] * Math.cos(2 * j * xi1) * Math.sinh(2 * j * eta1); }
+    return { y: FE + K0 * AA * eta, x: K0 * AA * xi };   // Y = Đông, X = Bắc (quy ước VN-2000 ngược với bản vẽ CAD)
+  }
+  return { fromWgs: fromWgs };
+})();
+function getCm() {   // kinh tuyến trục: lấy từ gói (máy tính xuất), nếu gói cũ thì hỏi một lần
+  if (pkg && pkg.cm) return Promise.resolve(+pkg.cm);
+  return kvGet('cm').then(function (v) {
+    if (v) return +v;
+    var a = prompt('Nhập kinh tuyến trục VN-2000 của tỉnh (độ). Ví dụ: Bắc Ninh 105.5, Hà Nội 105, Hải Phòng 105.75, Quảng Ninh 107.75', '105.5'), n = a ? parseFloat(String(a).replace(',', '.')) : NaN;
+    if (!(n > 100 && n < 112)) return null; kvSet('cm', n); return n;
+  });
+}
+function vnStr(c, cm) { var r = VN.fromWgs(c[1], c[0], cm); return { x: r.x.toFixed(3), y: r.y.toFixed(3) }; }
+
 // ---------------------------------------------------------------- sửa số thửa, tải ảnh, xuất hồ sơ
 function nameDialog(p) {
   var h = '<h3>Sửa số thửa</h3><p>Số thửa trong hồ sơ gốc: <b>' + esc(p.thua0 !== undefined ? p.thua0 : p.thua) + '</b></p>';
@@ -767,7 +796,7 @@ function sketchSvg(p) {
   return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:520px;border:1px solid #ccc;background:#fafafa"><path d="' + d + '" fill="#fde68a" fill-opacity=".6" stroke="#b45309" stroke-width="2"/>' + t +
     '<text x="' + (W - 22) + '" y="22" font-size="13" text-anchor="middle" fill="#333">&#8593;B</text><text x="10" y="' + (H - 10) + '" font-size="10" fill="#555">Số trên cạnh: chiều dài (m)</text></svg>';
 }
-function dossierHtml(p, ph) {
+function dossierHtml(p, ph, cm) {
   var e = edits[p.id] || {}, rl = ringLL(p), gA = rl.length > 2 ? areaOf(rl) : 0, gP = rl.length > 2 ? lenOf(rl, true) : 0, ll = unmerc(p.c[0], p.c[1]), s = stOf(p);
   var my = pins.filter(function (q) { return q.parcel === p.id || q.parcel === (p.thua0 !== undefined ? p.thua0 : p.thua) && false; });
   var row = function (a, b) { return '<tr><th>' + a + '</th><td>' + b + '</td></tr>'; };
@@ -778,7 +807,8 @@ function dossierHtml(p, ph) {
   h += '<h1>HỒ SƠ THỬA ĐẤT</h1><div class="sub">Tờ ' + esc(p.to || '-') + ' · Thửa <b>' + esc(p.thua || p.id) + '</b>' + (p.thua0 !== undefined && p.thua !== p.thua0 ? ' (số gốc ' + esc(p.thua0) + ')' : '') + (p.split ? ' · thửa tách/nhập' : '') + '</div>';
   h += '<h2>1. Chủ sử dụng</h2><table>' + row('Họ tên', esc(ownerOf(p) || '(chưa rõ)')) + row('Số điện thoại', esc(e.phone || '')) + row('CCCD / CMND', esc(e.cccd || '')) + row('Địa chỉ thường trú', esc(e.addr || '')) + '</table>';
   h += '<h2>2. Thửa đất</h2><table>' + row('Loại đất', esc(p.loai || '-')) + row('Diện tích theo hồ sơ (nhãn)', f1(p.dtNhan) + ' m²') + row('Diện tích thu hồi', '<b>' + f1(p.dtThuHoi) + ' m²</b>') + row('Diện tích còn lại', f1(p.dtConLai) + ' m²') +
-    row('Diện tích theo ranh trên bản đồ', f1(gA) + ' m²') + row('Chu vi', f1(gP) + ' m') + row('Vị trí (WGS84)', ll[1].toFixed(6) + ', ' + ll[0].toFixed(6)) + '</table>';
+    row('Diện tích theo ranh trên bản đồ', f1(gA) + ' m²') + row('Chu vi', f1(gP) + ' m') + (cm ? row('Tọa độ tâm thửa VN-2000 (KTT ' + cm + '°)', 'X = ' + vnStr(ll, cm).x + ' m<br>Y = ' + vnStr(ll, cm).y + ' m') : '') + row('Vị trí (WGS84)', ll[1].toFixed(6) + ', ' + ll[0].toFixed(6)) + '</table>';
+  if (cm && rl.length > 2) { h += '<h2>2b. Tọa độ các điểm ranh (VN-2000, KTT ' + cm + '°, múi chiếu 3°, k = 0,9999)</h2><table><tr><th style="width:18%">Điểm</th><th>X (Bắc) m</th><th>Y (Đông) m</th></tr>' + rl.map(function (c, i) { var v = vnStr(c, cm); return '<tr><td>' + (i + 1) + '</td><td>' + v.x + '</td><td>' + v.y + '</td></tr>'; }).join('') + '</table>'; }
   h += '<h2>3. Sơ đồ thửa</h2>' + sketchSvg(p);
   h += '<h2>4. Tiến độ</h2><div class="st">' + ST.map(function (t, i) { return '<span class="' + (i === s ? 'on' : '') + '">' + esc(t) + '</span>'; }).join('') + '</div><p>Ghi chú: ' + (esc(noteOf(p)) || '<i>không</i>') + '</p>' + (e.time ? '<p style="color:#666">Cập nhật lần cuối: ' + esc(e.time) + '</p>' : '');
   if (my.length) h += '<h2>5. Vướng mắc</h2><table>' + my.map(function (q) { return row(esc(q.type) + '<br><small>' + esc(q.time) + '</small>', esc(q.note || '')); }).join('') + '</table>';
@@ -788,8 +818,9 @@ function dossierHtml(p, ph) {
 }
 function dossierDialog(p) {
   toast('Đang tạo hồ sơ…');
-  photosOf(p).then(function (ph) {
-    var html = dossierHtml(p, ph), blob = new Blob([html], { type: 'text/html' }), nm = 'HoSo_To' + (p.to || 'x') + '_Thua' + String(p.thua || p.id).replace(/[^\w.-]/g, '_') + '.html';
+  photosOf(p).then(function (ph) { return getCm().then(function (cm) { return [ph, cm]; }); }).then(function (r) {
+    var ph = r[0], cm = r[1];
+    var html = dossierHtml(p, ph, cm), blob = new Blob([html], { type: 'text/html' }), nm = 'HoSo_To' + (p.to || 'x') + '_Thua' + String(p.thua || p.id).replace(/[^\w.-]/g, '_') + '.html';
     dialog('<h3>Hồ sơ thửa ' + esc(p.thua || p.id) + '</h3><p>Gồm thông tin chủ hộ, diện tích, sơ đồ thửa có chiều dài cạnh, tiến độ, ghi chú và ' + ph.length + ' ảnh.</p><button id="dsSave" class="pri">Lưu / chia sẻ file hồ sơ (.html)</button><button id="dsOpen">Mở để in hoặc lưu PDF</button><button id="dsNo">Đóng</button>');
     $('dsNo').onclick = closeDlg;
     $('dsSave').onclick = function () { saveBlob(blob, nm); };
