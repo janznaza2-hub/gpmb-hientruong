@@ -82,6 +82,7 @@ function pip(p, x, y) {
   return c;
 }
 function setPkg(p) {
+  if (typeof kvGet === 'function') kvGet('cm').then(function (v) { if (v) cmKnown = +v; });
   pkg = p; byId = {};
   if (p.steps && p.steps.length === 5) ST = p.steps.map(String); else ST = ['Chưa kiểm kê', 'Đã kiểm kê', 'Đã họp dân', 'Đã chi trả', 'Đã bàn giao'];
   (pkg.parcels || []).forEach(function (q) { q.id = String(q.id); prep(q); });
@@ -406,16 +407,16 @@ function hideSheet() { $('sheet').classList.add('hide'); document.body.classList
 function openSheet() { $('sheet').classList.remove('hide'); document.body.classList.add('sh'); }
 $('sClose').onclick = function () { sel = null; selPin = null; hideSheet(); draw(); };
 function showSheet() {
-  var p = sel; if (!p) return; var s = stOf(p), h = '', e0 = edits[p.id] || {}, rl = ringLL(p), gA = rl.length > 2 ? areaOf(rl) : 0, gP = rl.length > 2 ? lenOf(rl, true) : 0, ap = p.split ? ' ≈' : '';
+  var p = sel; if (!p) return; var s = stOf(p), h = '', e0 = edits[p.id] || {}, rl = ringLL(p), gA = gAreaOf(rl), gP = gLenOf(rl), ap = p.split ? ' ≈' : '';
   h += '<h2>Thửa ' + esc(p.thua || p.id) + (p.to ? ' · Tờ ' + esc(p.to) : '') + (p.split ? ' <small style="color:#fbbf24">(thửa tách)</small>' : '') + '</h2><div class="sub">' + esc(ownerOf(p) || '(chưa rõ chủ)') +
        (e0.phone ? ' · <a href="tel:' + esc(e0.phone) + '" style="color:#93c5fd">' + esc(e0.phone) + '</a>' : '') + '</div>';
   if (e0.cccd || e0.addr) h += '<div class="sub">' + (e0.cccd ? 'CCCD ' + esc(e0.cccd) : '') + (e0.cccd && e0.addr ? ' · ' : '') + esc(e0.addr || '') + '</div>';
   h += '<div class="kv"><div><small>Loại đất</small>' + esc(p.loai || '-') + '</div><div><small>DT nhãn' + (p.split ? ' (tạm tính)' : '') + '</small>' + ap + f1(p.dtNhan) + ' m²</div>';
   h += '<div><small>Thu hồi' + (p.split ? ' (tạm tính)' : '') + '</small><b>' + ap + f1(p.dtThuHoi) + ' m²</b></div><div><small>Còn lại</small>' + ap + f1(p.dtConLai) + ' m²</div>';
-  h += '<div><small>DT theo ranh trên bản đồ</small>' + f1(gA) + ' m²</div><div><small>Chu vi</small>' + f1(gP) + ' m</div></div>';
+  h += '<div><small>DT theo ranh bản đồ' + (cmNow() ? ' (VN-2000)' : '') + '</small>' + f1(gA) + ' m²</div><div><small>Chu vi</small>' + f1(gP) + ' m</div></div>';
   h += '<div class="seg">' + ST.map(function (t, i) { return '<button data-s="' + i + '" class="' + (i === s ? 'on' : '') + '" style="background:' + COL[i] + (i === s ? '' : '55') + '">' + t + '</button>'; }).join('') + '</div>';
   h += '<textarea id="note" placeholder="Ghi chú hiện trường…">' + esc(noteOf(p)) + '</textarea>';
-  h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aGallery">&#128193; Ảnh từ máy</button></div><div class="acts"><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button></div>';
+  h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aGallery">&#128193; Ảnh từ máy</button></div><div class="acts"><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button><button id="aGg">&#127758; Google Maps</button></div>';
   h += '<div class="acts"><button id="aOwner">&#9998; Chủ hộ</button><button id="aName">&#127991; Số thửa</button><button id="aSplit">&#9988; Tách thửa</button><button id="aMeasure">&#128207; Đo</button></div><div class="acts"><button id="aMerge">&#10010; Nhập thửa</button><button id="aSaveAll">&#11015; Tải ảnh về máy</button></div><div class="acts"><button id="aDossier" class="pri">&#128196; Xuất hồ sơ thửa đất</button></div>';
   if (p.split) h += '<div class="acts"><button id="aUnsplit" class="warn">Hoàn tác tách/nhập thửa</button></div>';
   h += '<div class="popt"><label><input type="checkbox" id="oLoc"' + (opts.photoLoc ? ' checked' : '') + '> Ghi vị trí GPS (tọa độ) của ảnh</label><label><input type="checkbox" id="oStamp"' + (opts.photoStamp ? ' checked' : '') + '> In chữ (thửa, giờ, tọa độ) lên ảnh</label></div>';
@@ -437,6 +438,7 @@ function showSheet() {
   $('aMerge').onclick = function () { mergeStart(p); };
   if (p.split) $('aUnsplit').onclick = function () { unsplit(p); };
   $('aGo').onclick = function () { var ll = unmerc(p.c[0], p.c[1]); window.open('https://maps.apple.com/?daddr=' + ll[1] + ',' + ll[0] + '&dirflg=d', '_blank'); };
+  $('aGg').onclick = function () { window.open(googleUrl(unmerc(p.c[0], p.c[1])), '_blank'); };
   loadThumbs(p);
 }
 function loadThumbs(p) {
@@ -730,12 +732,20 @@ var VN = (function () {
   }
   return { fromWgs: fromWgs };
 })();
+var cmKnown = null;
+function cmNow() { return pkg && pkg.cm ? +pkg.cm : cmKnown; }
+function vnPts(ll, cm) { return ll.map(function (c) { var r = VN.fromWgs(c[1], c[0], cm); return [r.y, r.x]; }); }
+function areaVN(ll, cm) { var q = vnPts(ll, cm), a = 0; for (var i = 0; i < q.length; i++) { var j = (i + 1) % q.length; a += q[i][0] * q[j][1] - q[j][0] * q[i][1]; } return Math.abs(a) / 2; }
+function lenVN(ll, cm) { var q = vnPts(ll, cm), t = 0; for (var i = 0; i < q.length; i++) { var j = (i + 1) % q.length; t += Math.hypot(q[j][0] - q[i][0], q[j][1] - q[i][1]); } return t; }
+function gAreaOf(rl) { if (rl.length < 3) return 0; var cm = cmNow(); return cm ? areaVN(rl, cm) : areaOf(rl); }
+function gLenOf(rl) { if (rl.length < 3) return 0; var cm = cmNow(); return cm ? lenVN(rl, cm) : lenOf(rl, true); }
+function googleUrl(ll) { return 'https://www.google.com/maps?q=' + ll[1].toFixed(6) + ',' + ll[0].toFixed(6); }
 function getCm() {   // kinh tuyến trục: lấy từ gói (máy tính xuất), nếu gói cũ thì hỏi một lần
-  if (pkg && pkg.cm) return Promise.resolve(+pkg.cm);
+  if (pkg && pkg.cm) { cmKnown = +pkg.cm; return Promise.resolve(+pkg.cm); }
   return kvGet('cm').then(function (v) {
-    if (v) return +v;
+    if (v) { cmKnown = +v; return +v; }
     var a = prompt('Nhập kinh tuyến trục VN-2000 của tỉnh (độ). Ví dụ: Bắc Ninh 105.5, Hà Nội 105, Hải Phòng 105.75, Quảng Ninh 107.75', '105.5'), n = a ? parseFloat(String(a).replace(',', '.')) : NaN;
-    if (!(n > 100 && n < 112)) return null; kvSet('cm', n); return n;
+    if (!(n > 100 && n < 112)) return null; kvSet('cm', n); cmKnown = n; return n;
   });
 }
 function vnStr(c, cm) { var r = VN.fromWgs(c[1], c[0], cm); return { x: r.x.toFixed(3), y: r.y.toFixed(3) }; }
@@ -781,23 +791,63 @@ function savePhotos(p) {
     toast('Đang tải ' + files.length + ' ảnh…');
   });
 }
-function sketchSvg(p) {
+var SK = { W: 480, H: 360 };
+function sketchView(p) {   // khung nhìn chung cho sơ đồ thường và sơ đồ ảnh vệ tinh (mét Web-Mercator)
+  var W = SK.W, H = SK.H, w = Math.max(p.bb[2] - p.bb[0], 4), h = Math.max(p.bb[3] - p.bb[1], 4), mg = 0.45;
+  var cx = (p.bb[0] + p.bb[2]) / 2, cy = (p.bb[1] + p.bb[3]) / 2, k = Math.min(W / (w * (1 + 2 * mg)), H / (h * (1 + 2 * mg)));
+  return { cx: cx, cy: cy, k: k, x0: cx - W / 2 / k, x1: cx + W / 2 / k, y0: cy - H / 2 / k, y1: cy + H / 2 / k };
+}
+function satImage(p) {   // ghép các ô ảnh vệ tinh thành 1 ảnh (data URL) đúng khung nhìn của sơ đồ; null nếu không tải được
+  var v = sketchView(p), W = SK.W, H = SK.H, sc = 2;
+  var z = Math.max(3, Math.min(19, Math.round(Math.log(TWO * v.k / 256) / Math.LN2))), n = Math.pow(2, z), tm = TWO / n;
+  var tx0 = Math.floor((v.x0 + TWO / 2) / tm), tx1 = Math.floor((v.x1 + TWO / 2) / tm), ty0 = Math.floor((TWO / 2 - v.y1) / tm), ty1 = Math.floor((TWO / 2 - v.y0) / tm);
+  while ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 30 && z > 3) { z--; n = Math.pow(2, z); tm = TWO / n; tx0 = Math.floor((v.x0 + TWO / 2) / tm); tx1 = Math.floor((v.x1 + TWO / 2) / tm); ty0 = Math.floor((TWO / 2 - v.y1) / tm); ty1 = Math.floor((TWO / 2 - v.y0) / tm); }
+  var cv = document.createElement('canvas'); cv.width = W * sc; cv.height = H * sc; var c = cv.getContext('2d'); c.fillStyle = '#222'; c.fillRect(0, 0, cv.width, cv.height);
+  var jobs = [], got = 0;
+  for (var ty = ty0; ty <= ty1; ty++) for (var tx = tx0; tx <= tx1; tx++) (function (tx, ty) {
+    if (ty < 0 || ty >= n) return; var xx = ((tx % n) + n) % n;
+    jobs.push(new Promise(function (res) {
+      var im = new Image(); im.crossOrigin = 'anonymous';
+      im.onload = function () { try { var sx = (tx * tm - TWO / 2 - v.x0) * v.k * sc, sy = (v.y1 - (TWO / 2 - ty * tm)) * v.k * sc, sz = tm * v.k * sc; c.drawImage(im, Math.floor(sx), Math.floor(sy), Math.ceil(sz) + 1, Math.ceil(sz) + 1); got++; } catch (e) { } res(); };
+      im.onerror = function () { res(); }; setTimeout(res, 12000);
+      im.src = SRC.sat.u.replace('{z}', z).replace('{x}', xx).replace('{y}', ty);
+    }));
+  })(tx, ty);
+  return Promise.all(jobs).then(function () { if (!got) return null; try { return cv.toDataURL('image/jpeg', 0.82); } catch (e) { return null; } });
+}
+function sketchSvg(p, bg) {
   var r = ringLL(p); if (r.length < 3) return '';
-  var m = r.map(function (c) { return merc(c[0], c[1]); }), x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
-  m.forEach(function (q) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
-  var W = 420, H = 320, pad = 46, k = Math.min((W - 2 * pad) / Math.max(1e-9, x1 - x0), (H - 2 * pad) / Math.max(1e-9, y1 - y0));
-  var X = function (x) { return pad + (x - x0) * k + ((W - 2 * pad) - (x1 - x0) * k) / 2; }, Y = function (y) { return H - pad - (y - y0) * k - ((H - 2 * pad) - (y1 - y0) * k) / 2; };
-  var d = m.map(function (q, i) { return (i ? 'L' : 'M') + X(q[0]).toFixed(1) + ' ' + Y(q[1]).toFixed(1); }).join('') + 'Z', t = '';
+  var v = sketchView(p), W = SK.W, H = SK.H, X = function (x) { return (x - v.x0) * v.k; }, Y = function (y) { return (v.y1 - y) * v.k; }, sat = !!bg;
+  var path = function (pts) { var d = ''; for (var i = 0; i < pts.length; i += 2) d += (i ? 'L' : 'M') + X(pts[i]).toFixed(1) + ' ' + Y(pts[i + 1]).toFixed(1); return d + 'Z'; };
+  var nb = '', nt = '';
+  (pkg.parcels || []).forEach(function (q) {
+    if (q === p || q.bb[2] < v.x0 || q.bb[0] > v.x1 || q.bb[3] < v.y0 || q.bb[1] > v.y1) return;
+    nb += '<path d="' + path(q.pts) + '" fill="' + (sat ? '#ffffff' : '#9ca3af') + '" fill-opacity="' + (sat ? '.12' : '.25') + '" stroke="' + (sat ? '#fff' : '#6b7280') + '" stroke-width="1"/>';
+    var qx = X(q.c[0]), qy = Y(q.c[1]); if (qx > 8 && qx < W - 8 && qy > 8 && qy < H - 8 && Math.min(q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]) * v.k > 22)
+      nt += '<text x="' + qx.toFixed(1) + '" y="' + qy.toFixed(1) + '" font-size="11" fill="' + (sat ? '#fff' : '#374151') + '" text-anchor="middle" stroke="' + (sat ? '#000' : '#fff') + '" stroke-width="2.5" paint-order="stroke">' + esc(q.thua || q.id) + '</text>';
+  });
+  var m = r.map(function (c) { return merc(c[0], c[1]); }), pp = []; m.forEach(function (q) { pp.push(q[0], q[1]); });
+  var t = '', dots = '', lc = sat ? '#fff' : '#b45309', ec = sat ? '#fde047' : '#b45309';
   for (var i = 0; i < r.length; i++) {
     var j = (i + 1) % r.length, len = lenOf([r[i], r[j]], false); if (len < 1) continue;
-    var mx = (X(m[i][0]) + X(m[j][0])) / 2, my = (Y(m[i][1]) + Y(m[j][1])) / 2;
-    t += '<text x="' + mx.toFixed(1) + '" y="' + my.toFixed(1) + '" font-size="10" fill="#b45309" text-anchor="middle" stroke="#fff" stroke-width="3" paint-order="stroke">' + len.toFixed(1) + '</text>';
+    var ax = X(m[i][0]), ay = Y(m[i][1]), bx = X(m[j][0]), by = Y(m[j][1]), mx = (ax + bx) / 2, my = (ay + by) / 2;
+    if (Math.hypot(bx - ax, by - ay) < 26) continue;
+    t += '<text x="' + mx.toFixed(1) + '" y="' + my.toFixed(1) + '" font-size="10" fill="' + (sat ? '#fde047' : '#b45309') + '" text-anchor="middle" stroke="' + (sat ? '#000' : '#fff') + '" stroke-width="3" paint-order="stroke">' + len.toFixed(1) + '</text>';
   }
-  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:520px;border:1px solid #ccc;background:#fafafa"><path d="' + d + '" fill="#fde68a" fill-opacity=".6" stroke="#b45309" stroke-width="2"/>' + t +
-    '<text x="' + (W - 22) + '" y="22" font-size="13" text-anchor="middle" fill="#333">&#8593;B</text><text x="10" y="' + (H - 10) + '" font-size="10" fill="#555">Số trên cạnh: chiều dài (m)</text></svg>';
+  var cxm = 0, cym = 0; m.forEach(function (q) { cxm += q[0]; cym += q[1]; }); cxm /= m.length; cym /= m.length;
+  m.forEach(function (q, i) {
+    var x = X(q[0]), y = Y(q[1]), dx = x - X(cxm), dy = y - Y(cym), dl = Math.hypot(dx, dy) || 1, lx = x + dx / dl * 11, ly = y + dy / dl * 11 + 3.5;
+    dots += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3" fill="#dc2626" stroke="#fff" stroke-width="1"/><text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" font-size="12" font-weight="700" fill="#dc2626" text-anchor="middle" stroke="#fff" stroke-width="3" paint-order="stroke">' + (i + 1) + '</text>';
+  });
+  var ctr = '<text x="' + X(p.c[0]).toFixed(1) + '" y="' + Y(p.c[1]).toFixed(1) + '" font-size="15" font-weight="700" fill="#111" text-anchor="middle" stroke="#fff" stroke-width="3.5" paint-order="stroke">' + esc(p.thua || p.id) + '</text>';
+  if (sat) ctr = ctr.replace('fill="#111"', 'fill="#fff"').replace('stroke="#fff"', 'stroke="#000"');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:560px;border:1px solid #ccc;background:#fafafa;display:block"' + ' xmlns="http://www.w3.org/2000/svg">' + (sat ? '<image href="' + bg + '" x="0" y="0" width="' + W + '" height="' + H + '"/>' : '') + nb + nt +
+    '<path d="' + path(pp) + '" fill="' + (sat ? '#facc15' : '#fde68a') + '" fill-opacity="' + (sat ? '.25' : '.6') + '" stroke="' + lc + '" stroke-width="2.2"/>' + t + dots + ctr +
+    '<text x="' + (W - 22) + '" y="22" font-size="13" text-anchor="middle" fill="' + (sat ? '#fff' : '#333') + '">&#8593;B</text><text x="8" y="' + (H - 8) + '" font-size="10" fill="' + (sat ? '#fff' : '#555') + '" stroke="' + (sat ? '#000' : 'none') + '" stroke-width="2" paint-order="stroke">Số đỏ: số điểm ranh (khớp bảng tọa độ) · số cạnh: chiều dài (m) · xám/trắng: thửa liền kề' + (sat ? ' · Ảnh: Esri' : '') + '</text></svg>';
 }
-function dossierHtml(p, ph, cm) {
-  var e = edits[p.id] || {}, rl = ringLL(p), gA = rl.length > 2 ? areaOf(rl) : 0, gP = rl.length > 2 ? lenOf(rl, true) : 0, ll = unmerc(p.c[0], p.c[1]), s = stOf(p);
+function dossierHtml(p, ph, cm, bg) {
+  if (cm) cmKnown = cm;
+  var e = edits[p.id] || {}, rl = ringLL(p), gA = gAreaOf(rl), gP = gLenOf(rl), ll = unmerc(p.c[0], p.c[1]), s = stOf(p);
   var my = pins.filter(function (q) { return q.parcel === p.id || q.parcel === (p.thua0 !== undefined ? p.thua0 : p.thua) && false; });
   var row = function (a, b) { return '<tr><th>' + a + '</th><td>' + b + '</td></tr>'; };
   var h = '<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hồ sơ thửa ' + esc(p.thua || p.id) + '</title><style>' +
@@ -807,9 +857,9 @@ function dossierHtml(p, ph, cm) {
   h += '<h1>HỒ SƠ THỬA ĐẤT</h1><div class="sub">Tờ ' + esc(p.to || '-') + ' · Thửa <b>' + esc(p.thua || p.id) + '</b>' + (p.thua0 !== undefined && p.thua !== p.thua0 ? ' (số gốc ' + esc(p.thua0) + ')' : '') + (p.split ? ' · thửa tách/nhập' : '') + '</div>';
   h += '<h2>1. Chủ sử dụng</h2><table>' + row('Họ tên', esc(ownerOf(p) || '(chưa rõ)')) + row('Số điện thoại', esc(e.phone || '')) + row('CCCD / CMND', esc(e.cccd || '')) + row('Địa chỉ thường trú', esc(e.addr || '')) + '</table>';
   h += '<h2>2. Thửa đất</h2><table>' + row('Loại đất', esc(p.loai || '-')) + row('Diện tích theo hồ sơ (nhãn)', f1(p.dtNhan) + ' m²') + row('Diện tích thu hồi', '<b>' + f1(p.dtThuHoi) + ' m²</b>') + row('Diện tích còn lại', f1(p.dtConLai) + ' m²') +
-    row('Diện tích theo ranh trên bản đồ', f1(gA) + ' m²') + row('Chu vi', f1(gP) + ' m') + (cm ? row('Tọa độ tâm thửa VN-2000 (KTT ' + cm + '°)', 'X = ' + vnStr(ll, cm).x + ' m<br>Y = ' + vnStr(ll, cm).y + ' m') : '') + row('Vị trí (WGS84)', ll[1].toFixed(6) + ', ' + ll[0].toFixed(6)) + '</table>';
+    row('Diện tích theo ranh trên bản đồ' + (cm ? ' (tính theo VN-2000)' : ''), f1(gA) + ' m²' + (p.dtNhan > 0 ? ' <small>(chênh so với hồ sơ ' + (gA - p.dtNhan >= 0 ? '+' : '') + f1(gA - p.dtNhan) + ' m²; diện tích pháp lý lấy theo hồ sơ/nhãn)</small>' : '')) + row('Chu vi', f1(gP) + ' m') + (cm ? row('Tọa độ tâm thửa VN-2000 (KTT ' + cm + '°)', 'X = ' + vnStr(ll, cm).x + ' m<br>Y = ' + vnStr(ll, cm).y + ' m') : '') + row('Vị trí (WGS84)', ll[1].toFixed(6) + ', ' + ll[0].toFixed(6)) + row('Bản đồ Google', '<a href="' + googleUrl(ll) + '">Mở vị trí thửa trên Google Maps</a><br><a href="https://www.google.com/maps/dir/?api=1&destination=' + ll[1].toFixed(6) + ',' + ll[0].toFixed(6) + '">Chỉ đường đến thửa</a>') + '</table>';
   if (cm && rl.length > 2) { h += '<h2>2b. Tọa độ các điểm ranh (VN-2000, KTT ' + cm + '°, múi chiếu 3°, k = 0,9999)</h2><table><tr><th style="width:18%">Điểm</th><th>X (Bắc) m</th><th>Y (Đông) m</th></tr>' + rl.map(function (c, i) { var v = vnStr(c, cm); return '<tr><td>' + (i + 1) + '</td><td>' + v.x + '</td><td>' + v.y + '</td></tr>'; }).join('') + '</table>'; }
-  h += '<h2>3. Sơ đồ thửa</h2>' + sketchSvg(p);
+  h += '<h2>3. Sơ đồ thửa (có số điểm và thửa liền kề)</h2>' + sketchSvg(p) + (bg ? '<h2>3b. Sơ đồ thửa trên ảnh vệ tinh</h2>' + sketchSvg(p, bg) : '');
   h += '<h2>4. Tiến độ</h2><div class="st">' + ST.map(function (t, i) { return '<span class="' + (i === s ? 'on' : '') + '">' + esc(t) + '</span>'; }).join('') + '</div><p>Ghi chú: ' + (esc(noteOf(p)) || '<i>không</i>') + '</p>' + (e.time ? '<p style="color:#666">Cập nhật lần cuối: ' + esc(e.time) + '</p>' : '');
   if (my.length) h += '<h2>5. Vướng mắc</h2><table>' + my.map(function (q) { return row(esc(q.type) + '<br><small>' + esc(q.time) + '</small>', esc(q.note || '')); }).join('') + '</table>';
   h += '<h2>' + (my.length ? '6' : '5') + '. Ảnh hiện trường (' + ph.length + ')</h2>' + (ph.length ? '<div class="ph">' + ph.map(function (x) { var l = x.loc; return '<figure><img src="' + x.data + '"><figcaption>' + esc(x.time) + (l ? ' · ' + l.lat.toFixed(6) + ', ' + l.lon.toFixed(6) : '') + '</figcaption></figure>'; }).join('') + '</div>' : '<p><i>Chưa có ảnh.</i></p>');
@@ -818,10 +868,10 @@ function dossierHtml(p, ph, cm) {
 }
 function dossierDialog(p) {
   toast('Đang tạo hồ sơ…');
-  photosOf(p).then(function (ph) { return getCm().then(function (cm) { return [ph, cm]; }); }).then(function (r) {
-    var ph = r[0], cm = r[1];
-    var html = dossierHtml(p, ph, cm), blob = new Blob([html], { type: 'text/html' }), nm = 'HoSo_To' + (p.to || 'x') + '_Thua' + String(p.thua || p.id).replace(/[^\w.-]/g, '_') + '.html';
-    dialog('<h3>Hồ sơ thửa ' + esc(p.thua || p.id) + '</h3><p>Gồm thông tin chủ hộ, diện tích, sơ đồ thửa có chiều dài cạnh, tiến độ, ghi chú và ' + ph.length + ' ảnh.</p><button id="dsSave" class="pri">Lưu / chia sẻ file hồ sơ (.html)</button><button id="dsOpen">Mở để in hoặc lưu PDF</button><button id="dsNo">Đóng</button>');
+  photosOf(p).then(function (ph) { return getCm().then(function (cm) { return satImage(p).catch(function () { return null; }).then(function (bg) { return [ph, cm, bg]; }); }); }).then(function (r) {
+    var ph = r[0], cm = r[1], bg = r[2];
+    var html = dossierHtml(p, ph, cm, bg), blob = new Blob([html], { type: 'text/html' }), nm = 'HoSo_To' + (p.to || 'x') + '_Thua' + String(p.thua || p.id).replace(/[^\w.-]/g, '_') + '.html';
+    dialog('<h3>Hồ sơ thửa ' + esc(p.thua || p.id) + '</h3><p>Gồm thông tin chủ hộ, diện tích, sơ đồ thửa có số điểm, thửa liền kề và ảnh vệ tinh' + (bg ? '' : ' (chưa tải được ảnh vệ tinh — cần có mạng)') + ', link Google Maps, tiến độ, ghi chú và ' + ph.length + ' ảnh.</p><button id="dsSave" class="pri">Lưu / chia sẻ file hồ sơ (.html)</button><button id="dsOpen">Mở để in hoặc lưu PDF</button><button id="dsNo">Đóng</button>');
     $('dsNo').onclick = closeDlg;
     $('dsSave').onclick = function () { saveBlob(blob, nm); };
     $('dsOpen').onclick = function () { var u = URL.createObjectURL(blob), w = window.open(u, '_blank'); if (!w) saveBlob(blob, nm); };
