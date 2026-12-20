@@ -1083,7 +1083,7 @@ function parseDxf(txt) {
     if (lay) { if (c === 2) lay.n = v.trim(); else if (c === 62) lay.c = Math.abs(parseInt(v, 10)) || 7; if (lay.n) lcol[lay.n] = lay.c; continue; }
     if (!cur) { if (poly && c === 70) poly.f = parseInt(v, 10) || 0; else if (poly && c === 8) poly.l = v.trim(); continue; }
     if (cur.t === 'VERTEX') { if (c === 10) poly.x.push(parseFloat(v)); else if (c === 20) poly.y.push(parseFloat(v)); continue; }
-    if (c === 8) cur.l = v.trim(); else if (c === 10) cur.x.push(parseFloat(v)); else if (c === 20) cur.y.push(parseFloat(v)); else if (c === 11) cur.x1 = parseFloat(v); else if (c === 21) cur.y1 = parseFloat(v);
+    if (c === 8) cur.l = v.trim(); else if (c === 2 && cur.t === 'INSERT') cur.nm = v.trim(); else if (c === 10) cur.x.push(parseFloat(v)); else if (c === 20) cur.y.push(parseFloat(v)); else if (c === 11) cur.x1 = parseFloat(v); else if (c === 21) cur.y1 = parseFloat(v);
     else if (c === 70) cur.f = parseInt(v, 10) || 0; else if (c === 62) cur.col = parseInt(v, 10); else if (c === 72) cur.ha = parseInt(v, 10) || 0; else if (c === 73) cur.va = parseInt(v, 10) || 0; else if (c === 71) cur.at = parseInt(v, 10) || 0; else if (c === 40) cur.h = parseFloat(v); else if (c === 1 || c === 3) cur.s = (c === 3 ? (cur.s || '') : '') + v; else if (c === 50) cur.a0 = parseFloat(v); else if (c === 51) cur.a1 = parseFloat(v);
   }
   flush(); if (poly) ents.push(poly); return { ents: ents, lcol: lcol };
@@ -1113,7 +1113,7 @@ function buildFromEnts(name, P, cm) {
   else { mode = (my > 1e6 && mx < 1e6) ? 'en' : (mx > 1e6 && my < 1e6) ? 'ne' : ''; if (!mode) throw new Error('Không nhận ra hệ tọa độ (cần VN-2000 hoặc kinh/vĩ độ)'); if (!cm) { var er = new Error('Cần kinh tuyến trục VN-2000'); er.needCm = true; throw er; } }
   if (mode !== 'wgs') ref = vnRef(mode === 'en' ? my : mx, mode === 'en' ? mx : my, cm);
   var cv = function (x, y) { var ll = mode === 'wgs' ? [x, y] : (mode === 'en' ? vnToWgs(y, x, cm, ref) : vnToWgs(x, y, cm, ref)); return merc(ll[0], ll[1]); };
-  var layers = {}, ent = 0, leaders = [];
+  var layers = {}, ent = 0, leaders = [], insRaw = P.ins0 || E.filter(function (e) { return e.t === 'INSERT' && e.x.length; }).map(function (e) { return { x: e.x[0], y: e.y[0], l: e.l || '0', n: e.nm || '' }; });
   var get = function (l) { return layers[l] || (layers[l] = { c: aciCol(P.lcol[l] || 7), on: true, L: [], T: [] }); };
   var sc = 1; try { var q0 = cv(xs[0], ys[0]), l0 = unmerc(q0[0], q0[1]); sc = 1 / Math.cos(l0[1] * D2R); } catch (e0) { }
   var addL = function (l, pts, col) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } var ob = { b: b, p: pts }; if (col > 0 && col < 256) ob.k = aciCol(col); get(l).L.push(ob); ent++; };
@@ -1131,7 +1131,8 @@ function buildFromEnts(name, P, cm) {
       q = cv(ax, ay); var tx = dxfText(e.s); if (tx) { var to = { x: q[0], y: q[1], t: tx.slice(0, 60), h: (e.h || 1) * sc }; if (rot) to.r = Math.round(rot * 10) / 10; if (ha) to.ha = ha; if (va) to.va = va; if (e.col > 0 && e.col < 256) to.k = aciCol(e.col); get(l).T.push(to); ent++; }
     }
   });
-  return { name: name, mode: mode, n: ent, layers: layers, leaders: leaders };
+  var ins = []; insRaw.slice(0, 60000).forEach(function (e) { try { var q = cv(e.x, e.y); ins.push({ x: q[0], y: q[1], l: e.l, n: e.n }); } catch (e1) { } });
+  return { name: name, mode: mode, n: ent, layers: layers, leaders: leaders, ins: ins };
 }
 
 // ---------------------------------------------------------------- đọc DWG / DGN (V7, V8) / DXF nhị phân ngay trong trình duyệt bằng cadkit-wasm
@@ -1148,9 +1149,21 @@ function loadCadkit() {
   cadLib = tryVer(0).catch(function (e) { cadLib = null; throw e; });
   return cadLib;
 }
+var cadPre = null;
+function scanInserts(t) {   // đọc nhanh các INSERT (tâm thửa CENTRD…) từ DXF trước khi nổ block
+  var out = [], i = 0, k = t.indexOf('\nINSERT'), cur;
+  while (k >= 0 && out.length < 60000) {
+    var end = t.indexOf('\n  0\n', k + 8); if (end < 0) end = t.indexOf('\n0\n', k + 8); if (end < 0) end = Math.min(t.length, k + 600);
+    var seg = t.slice(k + 8, end).split(/\r?\n/), o = { x: NaN, y: NaN, l: '0', n: '' };
+    for (i = 0; i + 1 < seg.length; i += 2) { var c = parseInt(seg[i], 10), v = seg[i + 1]; if (c === 8) o.l = v.trim(); else if (c === 2) o.n = v.trim(); else if (c === 10) o.x = parseFloat(v); else if (c === 20) o.y = parseFloat(v); }
+    if (isFinite(o.x) && isFinite(o.y)) out.push(o); k = t.indexOf('\nINSERT', end);
+  }
+  return out;
+}
 function cadToDxfText(buf) {   // bất kỳ định dạng cadkit đọc được -> văn bản DXF ASCII để dùng chung bộ dựng
   return loadCadkit().then(function (m) {
     var doc = m.read(new Uint8Array(buf));
+    cadPre = null; try { if (typeof doc.explodeInserts === 'function') { var t0 = doc.toDxf(); t0 = typeof t0 === 'string' ? t0 : (t0 && t0.text) || String(t0); cadPre = scanInserts(t0); } } catch (e0) { cadPre = null; }
     try { try { if (typeof doc.explodeInserts === 'function') doc.explodeInserts(); } catch (e) { } var t = doc.toDxf(); return typeof t === 'string' ? t : (t && t.text) || String(t); }
     finally { try { doc.free(); } catch (e) { } }
   });
@@ -1192,10 +1205,10 @@ function dxfOpen(f) {
   var fail = function (e) {
     dialog('<h3>Chưa mở được ' + esc(ext.toUpperCase()) + ' trên điện thoại</h3><p>' + esc((e && e.message) || String(e)) + '</p><p>Bộ đọc cần mạng ở lần đầu (tải từ jsDelivr). Nếu vẫn lỗi, hãy dùng GPMB trên máy tính: khi xuất gói iPhone chọn xuất kèm bản vẽ nền DXF, rồi mở file .dxf ở đây.</p><button id="xOk" class="pri">Đóng</button>'); $('xOk').onclick = closeDlg;
   };
-  if (cad) { rd.onload = function () { cadToDxfText(rd.result).then(function (t) { build(parseDxf(t)); }).catch(fail); }; rd.onerror = function () { toast('Không đọc được file'); }; rd.readAsArrayBuffer(f); return; }
+  if (cad) { rd.onload = function () { cadToDxfText(rd.result).then(function (t) { var P = parseDxf(t); if (cadPre && cadPre.length) P.ins0 = cadPre; build(P); }).catch(fail); }; rd.onerror = function () { toast('Không đọc được file'); }; rd.readAsArrayBuffer(f); return; }
   rd.onload = function () {
     var txt = String(rd.result);
-    if (/^AutoCAD Binary DXF/.test(txt)) { var rb = new FileReader(); rb.onload = function () { cadToDxfText(rb.result).then(function (t) { build(parseDxf(t)); }).catch(fail); }; rb.readAsArrayBuffer(f); return; }
+    if (/^AutoCAD Binary DXF/.test(txt)) { var rb = new FileReader(); rb.onload = function () { cadToDxfText(rb.result).then(function (t) { var P = parseDxf(t); if (cadPre && cadPre.length) P.ins0 = cadPre; build(P); }).catch(fail); }; rb.readAsArrayBuffer(f); return; }
     setTimeout(function () { try { build(parseDxf(txt)); } catch (e) { toast(e.message); } }, 30);
   };
   rd.onerror = function () { toast('Không đọc được file'); }; rd.readAsText(f);
@@ -1373,6 +1386,23 @@ function buildParcelsFromDrawing(o, cm) {
   // mũi tên (LEADER): nhãn có mũi tên là nhãn của thửa Ở ĐẦU MŨI TÊN
   var lds = (dxf && dxf.leaders) || [], nlead = 0;
   labels.forEach(function (l) { if (l.tp) return; var b = null, bd = M(10); lds.forEach(function (d) { var e = Math.hypot(d.tail[0] - l.x, d.tail[1] - l.y); if (e < bd) { bd = e; b = d; } }); if (b) { l.tip = b.tip; nlead++; } });
+  // tâm thửa CENTRD (block): ghép nhãn <-> CENTRD gần nhất (<= 8 m, mỗi CENTRD dùng 1 lần) như Engine.cs bước 4
+  var cl = o.cent, ins = (dxf && dxf.ins) || [], ncent = 0;
+  if (cl === undefined) cl = detectCent();
+  if (cl) {
+    var cs = ins.filter(function (e) { return e.l === cl; }), cprs = [];
+    labels.forEach(function (l) { if (l.tip) return; cs.forEach(function (c, ci) { var d = Math.hypot(c.x - l.x, c.y - l.y); if (d <= M(8)) cprs.push([d, l, ci]); }); });
+    cprs.sort(function (a, b) { return a[0] - b[0]; }); var cuse = {};
+    cprs.forEach(function (p) { if (p[1].cent || cuse[p[2]]) return; cuse[p[2]] = 1; p[1].cent = [cs[p[2]].x, cs[p[2]].y]; ncent++; });
+  }
+  // đường line gần nhãn (thay mũi tên): đầu kia của nét ngắn có một đầu sát nhãn = điểm chỉ vào thửa
+  var ltips = [], lsk = {}; lsk[o.lines[0]] = 1; if (o.extra) lsk[o.extra] = 1;
+  [o.num, o.land, o.area].forEach(function (k) { if (!k || lsk[k] || !dxf.layers[k]) return; lsk[k] = 1; dxf.layers[k].L.forEach(function (ob) { var n = ob.p.length; if (n < 4) return; var a = [ob.p[0], ob.p[1]], b = [ob.p[n - 2], ob.p[n - 1]]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) > M(40) || (ob.b[2] - ob.b[0]) + (ob.b[3] - ob.b[1]) > M(60)) return; ltips.push([a, b]); }); });
+  if (ltips.length) labels.forEach(function (l) {
+    if (l.tip || l.tp) return; var tips = [];
+    ltips.forEach(function (t) { for (var e = 0; e < 2; e++) { var near0 = t[e], far = t[1 - e], d0 = Math.hypot(near0[0] - l.x, near0[1] - l.y), d1 = Math.hypot(far[0] - l.x, far[1] - l.y); if (d0 <= M(4) && d1 > d0 + M(1.5)) { tips.push([d0, far]); break; } } });
+    tips.sort(function (a, b) { return a[0] - b[0]; }); if (tips.length) l.ltip = tips.slice(0, 3).map(function (x) { return x[1]; });
+  });
   // ---- 2. các phương án ô kín
   var tolM = [0, 0.4, 1.2, 2.5], plans = [];
   tolM.forEach(function (tm) {
@@ -1407,15 +1437,15 @@ function buildParcelsFromDrawing(o, cm) {
   var overlaps = function (q) { var P = ip(q); return accepted.some(function (a) { return (P[0] > a.b[0] && P[0] < a.b[2] && P[1] > a.b[1] && P[1] < a.b[3] && inRing(P[0], P[1], a.ring)) || (a.ip[0] > q.b[0] && a.ip[0] < q.b[2] && a.ip[1] > q.b[1] && a.ip[1] < q.b[3] && inRing(a.ip[0], a.ip[1], q.ring)); }); };
   // ô chứa nhãn khác chỉ coi là "của thửa khác" khi DT ô khớp DT của nhãn đó (nếu không khớp thì nhãn kia không thể là chủ ô này)
   var clsL = function (a, l) { var c = classify(a, l.area); if (l.area2 > 0) { var c2 = classify(a, l.area2); if (c2 === 2 || (c !== 2 && c2 > c)) c = c2; } return c; };
-  var foreign = function (q, l) { if (l.tip) return false; if (inRing(l.x, l.y, q.ring)) return false; return labelsIn(q, l).some(function (m) { return !m.tip && (m.area > 0 ? clsL(q.a, m) === 2 : false); }); };
-  var seedsOf = function (l) { return l.tip ? [l.tip] : [[l.x, l.y]]; };
+  var foreign = function (q, l, viaPos) { if (l.tip) return false; if (!viaPos) return false; if (inRing(l.x, l.y, q.ring)) return false; return labelsIn(q, l).some(function (m) { return !m.tip && (m.area > 0 ? clsL(q.a, m) === 2 : false); }); };
+  var seedsOf = function (l) { if (l.tip) return [l.tip]; var a = []; if (l.cent) a.push(l.cent); a.push([l.x, l.y]); if (l.ltip) l.ltip.forEach(function (t) { a.push(t); }); return a; };
   var findFor = function (l) {
     var bestChk = null, seenq = {};
     for (var pi = 0; pi < plans.length; pi++) {
       for (var oi = 0; oi < OFF.length * seedsOf(l).length; oi++) {
         var sd = seedsOf(l)[Math.floor(oi / OFF.length)], of = OFF[oi % OFF.length];
-        var q = findIn(plans[pi], sd[0] + M(of[0]), sd[1] + M(of[1])); if (!q || seenq[pi + q.key]) continue; seenq[pi + q.key] = 1;
-        var c = clsL(q.a, l); if (!c) continue; if (claimed[q.key] || overlaps(q)) continue; if (foreign(q, l)) continue;
+        var q = findIn(plans[pi], sd[0] + M(of[0]), sd[1] + M(of[1])); if (!q || seenq[pi + q.key]) continue; seenq[pi + q.key] = 1; var viaPos = Math.floor(oi / OFF.length) === (l.cent ? 1 : 0);
+        var c = clsL(q.a, l); if (!c) continue; if (claimed[q.key] || overlaps(q)) continue; if (foreign(q, l, viaPos)) continue;
         if (c === 2) return { q: q, c: 2 };
         var err = Math.abs(Math.log(Math.max(q.a, 1e-6) / Math.max(l.area, 1e-6))); if (!bestChk || err < bestChk.err) bestChk = { q: q, c: c, err: err };
       }
@@ -1426,7 +1456,7 @@ function buildParcelsFromDrawing(o, cm) {
     if (!(l.area > 0)) return null; var R = M(l.tip ? 12 : 40), sd = seedsOf(l)[0];
     for (var pi = 0; pi < plans.length; pi++) {
       var best = null, bd = 1e18;
-      near(plans[pi], sd[0], sd[1], R).forEach(function (q) { var d = ringDist(q, sd[0], sd[1]); if (d > R || d >= bd) return; if (clsL(q.a, l) !== 2 || claimed[q.key] || overlaps(q) || foreign(q, l)) return; best = q; bd = d; });
+      near(plans[pi], sd[0], sd[1], R).forEach(function (q) { var d = ringDist(q, sd[0], sd[1]); if (d > R || d >= bd) return; if (clsL(q.a, l) !== 2 || claimed[q.key] || overlaps(q) || foreign(q, l, true)) return; best = q; bd = d; });
       if (best) return { q: best, c: 2 };
     }
     return null;
@@ -1439,9 +1469,9 @@ function buildParcelsFromDrawing(o, cm) {
   var globalAssign = function (list, how) {
     var prs = [], R = M(40);
     list.forEach(function (l) {
-      if (!(l.area > 0 || l.area2 > 0)) return; var sd = seedsOf(l)[0], RR = l.tip ? M(12) : R;
-      plans.forEach(function (pl, pi) { near(pl, sd[0], sd[1], RR).forEach(function (q) {
-        var c = clsL(q.a, l); if (c !== 2) return; var d = ringDist(q, sd[0], sd[1]); if (d > RR) return;
+      if (!(l.area > 0 || l.area2 > 0)) return; var RR = l.tip ? M(12) : R;
+      plans.forEach(function (pl, pi) { var cq = {}; seedsOf(l).forEach(function (sd) { near(pl, sd[0], sd[1], RR).forEach(function (q) { cq[q.key + '|' + q.a] = q; }); }); Object.keys(cq).forEach(function (kq) { var q = cq[kq];
+        var c = clsL(q.a, l); if (c !== 2) return; var d = 1e18; seedsOf(l).forEach(function (sd) { d = Math.min(d, ringDist(q, sd[0], sd[1])); }); if (d > RR) return;
         var ref = Math.abs(q.a - l.area) < Math.abs(q.a - (l.area2 || 1e18)) ? l.area : l.area2, rel = Math.abs(q.a - ref) / Math.max(ref, 1), pen = 0;
         if (d > 0) labelsIn(q, l).forEach(function (m) { if (!m.tip && m.area > 0 && clsL(q.a, m) === 2) pen += 30 * sc; });
         prs.push({ l: l, q: q, cost: d / sc + rel * 100 + pen + pi * 0.5 });
@@ -1529,24 +1559,31 @@ function detectLayers() {
   return r;
 }
 var layerCfg = null;
+function insLayers() { var c = {}; ((dxf && dxf.ins) || []).forEach(function (e) { c[e.l] = (c[e.l] || 0) + 1; }); return c; }
+function detectCent() {   // layer chứa block tâm thửa (CENTRD): theo tên (Level 11 / CENT / TÂM) rồi đến layer nhiều block nhất
+  var c = insLayers(), ks = Object.keys(c); if (!ks.length) return '';
+  var byName = ks.filter(function (k) { return /cent|t[aâ]m|^level 11$|^11$/i.test(k) && c[k] >= 5; }); if (byName.length) return byName.sort(function (a, b) { return c[b] - c[a]; })[0];
+  var big = ks.sort(function (a, b) { return c[b] - c[a]; })[0]; return c[big] >= 30 ? big : '';
+}
 function layerDialog(goCut) {
   if (!dxf) { toast('Hãy mở bản vẽ nền trước'); return; }
   var st = layerStats(), d = detectLayers(), cfg = layerCfg && dxf && layerCfg.name === dxf.name ? layerCfg : null, ls = Object.keys(dxf.layers).sort();
   var v = function (k) { return cfg && cfg[k] !== undefined ? cfg[k] : d[k]; };
   var opt = function (sel) { var o = '<option value=""></option>'; ls.forEach(function (k) { var x = st[k]; o += '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(k) + '</option>'; }); return o + '</select>'; };
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
+  var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
   dialog('<h3>Chọn layer trong bản vẽ</h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
-    row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') +
+    row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
-  var read = function () { var g = function (i) { return $(i).value; }; layerCfg = { name: dxf.name, line: g('lyLine'), num: g('lyNum'), land: g('lyLand'), area: g('lyArea'), extra: g('lyExtra'), ranh: g('lyRanh'), to: $('lyTo').value.trim(), unl: $('lyUnl').checked }; kvSet('dxfcfg', layerCfg); return layerCfg; };
+  var read = function () { var g = function (i) { return $(i).value; }; layerCfg = { name: dxf.name, line: g('lyLine'), num: g('lyNum'), land: g('lyLand'), area: g('lyArea'), extra: g('lyExtra'), ranh: g('lyRanh'), cent: g('lyCent'), to: $('lyTo').value.trim(), unl: $('lyUnl').checked }; kvSet('dxfcfg', layerCfg); return layerCfg; };
   var build = function (c, done) {
     if (!c.line) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Chưa chọn layer ranh thửa.</p>'; return; }
     $('lyOut').innerHTML = '<p>Đang dựng thửa…</p>';
     getCm().then(function (cm) { setTimeout(function () {
       try {
-        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, to: c.to, unl: c.unl }, cm);
+        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, cent: c.cent, to: c.to, unl: c.unl }, cm);
         if (!j.parcels.length) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Không dựng được thửa nào. Kiểm tra lại layer ranh thửa và layer nhãn.</p>'; return; }
         closeDlg(); loadPackage(j); toast('Dựng được ' + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không nhãn (K1, K2…)' : '') + (j.failed && j.failed.length ? ' · ' + j.failed.length + ' thửa CHƯA dựng được (ranh hở)' : ''));
         if (j.failed && j.failed.length) failDialog(j.failed); if (done) done();
