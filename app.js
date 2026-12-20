@@ -162,8 +162,9 @@ function drawTiles() {
 // ---------------------------------------------------------------- vẽ
 var rq = 0; function scheduleDraw() { if (!rq) rq = requestAnimationFrame(function () { rq = 0; draw(); }); }
 function draw() {
-  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = base === 'none' ? '#1b2128' : '#202a33'; g.fillRect(0, 0, W, H);
-  drawTiles(); drawDxf(); $('attr').textContent = base !== 'none' && SRC[base] ? SRC[base].a : '';
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); var cadOn = cadView && dxf; g.fillStyle = cadOn ? '#000' : (base === 'none' ? '#1b2128' : '#202a33'); g.fillRect(0, 0, W, H);
+  if (!cadOn) drawTiles(); drawDxf(); $('attr').textContent = !cadOn && base !== 'none' && SRC[base] ? SRC[base].a : '';
+  if (!pkg && cadOn) return;
   if (!pkg) { g.fillStyle = '#9aa0b8'; g.font = '16px sans-serif'; g.textAlign = 'center'; g.fillText('Chưa có dữ liệu. Mở menu để nạp gói hoặc xem dữ liệu mẫu.', W / 2, H / 2); return; }
   var vx0 = wx(-20), vx1 = wx(W + 20), vy0 = wy(H + 20), vy1 = wy(-20);
   g.lineJoin = 'round';
@@ -173,6 +174,7 @@ function draw() {
     if (p.bb[2] < vx0 || p.bb[0] > vx1 || p.bb[3] < vy0 || p.bb[1] > vy1) return;
     var s = stOf(p); if (!filt[s]) return; vis.push(p);
     g.beginPath(); var a = p.pts; for (var i = 0; i < a.length; i += 2) { var px = X(a[i]), py = Y(a[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath();
+    if (cadOn) { if (s > 0) { g.globalAlpha = 0.28; g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; } return; }
     g.globalAlpha = base === 'none' ? 0.7 : 0.5; g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke();
   });
   if (sel && filt[stOf(sel)]) {
@@ -180,7 +182,7 @@ function draw() {
     g.fillStyle = '#facc1555'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3.5; g.stroke();
   }
   g.textAlign = 'center'; g.textBaseline = 'middle'; var cntL = 0;
-  vis.forEach(function (p) {
+  if (!cadOn) vis.forEach(function (p) {
     var w = (p.bb[2] - p.bb[0]) * view.s, h = (p.bb[3] - p.bb[1]) * view.s, m = Math.min(w, h); if (m < 26 || cntL > 400) return; cntL++;
     var px = X(p.c[0]), py = Y(p.c[1]); g.font = 'bold 12px -apple-system,sans-serif'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fff';
     g.strokeText(p.thua || p.id, px, py); g.fillText(p.thua || p.id, px, py);
@@ -1043,7 +1045,13 @@ function projDialog() {
 // ---------------------------------------------------------------- bản vẽ nền DXF (đọc trực tiếp trên điện thoại)
 var dxf = null;   // { name, layers: { ten: { c, on, L: [{b, p}], T: [{x,y,t,h}] } } } - tọa độ Web-Mercator
 var ACI = { 1: '#ff3b30', 2: '#ffd60a', 3: '#30d158', 4: '#64d2ff', 5: '#0a84ff', 6: '#bf5af2', 7: '#ffffff', 8: '#8e8e93', 9: '#c7c7cc' };
-function aciCol(n) { return ACI[n] || ['#ffffff', '#ff9f0a', '#a3e635', '#2dd4bf', '#f472b6', '#60a5fa'][Math.abs(n | 0) % 6]; }
+function aciRgb(n) {
+  n = Math.abs(n | 0); if (n >= 250 && n <= 255) { var gy = [51, 91, 132, 173, 214, 255][n - 250]; return 'rgb(' + gy + ',' + gy + ',' + gy + ')'; }
+  var i = n - 10, h = Math.floor(i / 10) * 15, k = i % 10, sat = k % 2 ? 0.5 : 1, val = [1, 1, 0.65, 0.65, 0.5, 0.5, 0.3, 0.3, 0.15, 0.15][k], c = val * sat, hh = h / 60, x = c * (1 - Math.abs(hh % 2 - 1)), m = val - c, r = 0, gg = 0, b = 0;
+  if (hh < 1) { r = c; gg = x; } else if (hh < 2) { r = x; gg = c; } else if (hh < 3) { gg = c; b = x; } else if (hh < 4) { gg = x; b = c; } else if (hh < 5) { r = x; b = c; } else { r = c; b = x; }
+  return 'rgb(' + Math.round((r + m) * 255) + ',' + Math.round((gg + m) * 255) + ',' + Math.round((b + m) * 255) + ')';
+}
+function aciCol(n) { return ACI[n] || (n >= 10 && n <= 255 ? aciRgb(n) : null) || ['#ffffff', '#ff9f0a', '#a3e635', '#2dd4bf', '#f472b6', '#60a5fa'][Math.abs(n | 0) % 6]; }
 function parseDxf(txt) {
   var ln = txt.split(/\r?\n/), n = ln.length, i = 0, sec = '', ents = [], cur = null, poly = null, lay = null, lcol = {}, wantSec = false;
   function flush() { if (cur && cur.t !== 'VERTEX') ents.push(cur); cur = null; }
@@ -1064,7 +1072,7 @@ function parseDxf(txt) {
     if (!cur) { if (poly && c === 70) poly.f = parseInt(v, 10) || 0; else if (poly && c === 8) poly.l = v.trim(); continue; }
     if (cur.t === 'VERTEX') { if (c === 10) poly.x.push(parseFloat(v)); else if (c === 20) poly.y.push(parseFloat(v)); continue; }
     if (c === 8) cur.l = v.trim(); else if (c === 10) cur.x.push(parseFloat(v)); else if (c === 20) cur.y.push(parseFloat(v)); else if (c === 11) cur.x1 = parseFloat(v); else if (c === 21) cur.y1 = parseFloat(v);
-    else if (c === 70) cur.f = parseInt(v, 10) || 0; else if (c === 40) cur.h = parseFloat(v); else if (c === 1 || c === 3) cur.s = (c === 3 ? (cur.s || '') : '') + v; else if (c === 50) cur.a0 = parseFloat(v); else if (c === 51) cur.a1 = parseFloat(v);
+    else if (c === 70) cur.f = parseInt(v, 10) || 0; else if (c === 62) cur.col = parseInt(v, 10); else if (c === 72) cur.ha = parseInt(v, 10) || 0; else if (c === 73) cur.va = parseInt(v, 10) || 0; else if (c === 71) cur.at = parseInt(v, 10) || 0; else if (c === 40) cur.h = parseFloat(v); else if (c === 1 || c === 3) cur.s = (c === 3 ? (cur.s || '') : '') + v; else if (c === 50) cur.a0 = parseFloat(v); else if (c === 51) cur.a1 = parseFloat(v);
   }
   flush(); if (poly) ents.push(poly); return { ents: ents, lcol: lcol };
 }
@@ -1095,14 +1103,20 @@ function buildFromEnts(name, P, cm) {
   var cv = function (x, y) { var ll = mode === 'wgs' ? [x, y] : (mode === 'en' ? vnToWgs(y, x, cm, ref) : vnToWgs(x, y, cm, ref)); return merc(ll[0], ll[1]); };
   var layers = {}, ent = 0;
   var get = function (l) { return layers[l] || (layers[l] = { c: aciCol(P.lcol[l] || 7), on: true, L: [], T: [] }); };
-  var addL = function (l, pts) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } get(l).L.push({ b: b, p: pts }); ent++; };
+  var sc = 1; try { var q0 = cv(xs[0], ys[0]), l0 = unmerc(q0[0], q0[1]); sc = 1 / Math.cos(l0[1] * D2R); } catch (e0) { }
+  var addL = function (l, pts, col) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } var ob = { b: b, p: pts }; if (col > 0 && col < 256) ob.k = aciCol(col); get(l).L.push(ob); ent++; };
   E.forEach(function (e) {
     var t = e.t, l = e.l || '0', k, q, a;
-    if (t === 'LINE' && e.x.length && e.x1 !== undefined) { var A = cv(e.x[0], e.y[0]), B = cv(e.x1, e.y1); addL(l, [A[0], A[1], B[0], B[1]]); }
-    else if (t === 'LWPOLYLINE' || t === 'POLYLINE') { var pts = []; for (k = 0; k < e.x.length; k++) { q = cv(e.x[k], e.y[k]); pts.push(q[0], q[1]); } if ((e.f & 1) && pts.length > 2) pts.push(pts[0], pts[1]); addL(l, pts); }
-    else if (t === 'CIRCLE' && e.x.length && e.h > 0) { var cp = []; for (k = 0; k <= 24; k++) { a = k / 24 * 2 * Math.PI; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); cp.push(q[0], q[1]); } addL(l, cp); }
-    else if (t === 'ARC' && e.x.length && e.h > 0) { var a0 = (e.a0 || 0) * D2R, a1 = (e.a1 || 0) * D2R; if (a1 <= a0) a1 += 2 * Math.PI; var ap = [], m = Math.max(6, Math.ceil((a1 - a0) / (Math.PI / 12))); for (k = 0; k <= m; k++) { a = a0 + (a1 - a0) * k / m; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); ap.push(q[0], q[1]); } addL(l, ap); }
-    else if ((t === 'TEXT' || t === 'MTEXT') && e.x.length && e.s) { q = cv(e.x[0], e.y[0]); var tx = dxfText(e.s); if (tx) { get(l).T.push({ x: q[0], y: q[1], t: tx.slice(0, 40), h: e.h || 1 }); ent++; } }
+    if (t === 'LINE' && e.x.length && e.x1 !== undefined) { var A = cv(e.x[0], e.y[0]), B = cv(e.x1, e.y1); addL(l, [A[0], A[1], B[0], B[1]], e.col); }
+    else if (t === 'LWPOLYLINE' || t === 'POLYLINE') { var pts = []; for (k = 0; k < e.x.length; k++) { q = cv(e.x[k], e.y[k]); pts.push(q[0], q[1]); } if ((e.f & 1) && pts.length > 2) pts.push(pts[0], pts[1]); addL(l, pts, e.col); }
+    else if (t === 'CIRCLE' && e.x.length && e.h > 0) { var cp = []; for (k = 0; k <= 24; k++) { a = k / 24 * 2 * Math.PI; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); cp.push(q[0], q[1]); } addL(l, cp, e.col); }
+    else if (t === 'ARC' && e.x.length && e.h > 0) { var a0 = (e.a0 || 0) * D2R, a1 = (e.a1 || 0) * D2R; if (a1 <= a0) a1 += 2 * Math.PI; var ap = [], m = Math.max(6, Math.ceil((a1 - a0) / (Math.PI / 12))); for (k = 0; k <= m; k++) { a = a0 + (a1 - a0) * k / m; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); ap.push(q[0], q[1]); } addL(l, ap, e.col); }
+    else if ((t === 'TEXT' || t === 'MTEXT') && e.x.length && e.s) {
+      var ax = e.x[0], ay = e.y[0], ha = 0, va = 0, rot = 0;
+      if (t === 'TEXT') { rot = e.a0 || 0; if ((e.ha || e.va) && e.x1 !== undefined && e.ha !== 3 && e.ha !== 5) { ax = e.x1; ay = e.y1; ha = e.ha === 4 ? 1 : (e.ha || 0); va = e.ha === 4 ? 2 : (e.va || 0); } }
+      else { if (e.at) { ha = (e.at - 1) % 3; va = [3, 2, 1][Math.floor((e.at - 1) / 3)]; } if (e.x1 !== undefined && (e.x1 || e.y1)) rot = Math.atan2(e.y1, e.x1) / D2R; else rot = e.a0 || 0; }
+      q = cv(ax, ay); var tx = dxfText(e.s); if (tx) { var to = { x: q[0], y: q[1], t: tx.slice(0, 60), h: (e.h || 1) * sc }; if (rot) to.r = Math.round(rot * 10) / 10; if (ha) to.ha = ha; if (va) to.va = va; if (e.col > 0 && e.col < 256) to.k = aciCol(e.col); get(l).T.push(to); ent++; }
+    }
   });
   return { name: name, mode: mode, n: ent, layers: layers };
 }
@@ -1129,25 +1143,35 @@ function cadToDxfText(buf) {   // bất kỳ định dạng cadkit đọc đư�
   });
 }
 function dxfBounds(d) { var b = [1e18, 1e18, -1e18, -1e18]; Object.keys(d.layers).forEach(function (k) { d.layers[k].L.forEach(function (o) { b[0] = Math.min(b[0], o.b[0]); b[1] = Math.min(b[1], o.b[1]); b[2] = Math.max(b[2], o.b[2]); b[3] = Math.max(b[3], o.b[3]); }); }); return b; }
+var cadView = false; try { cadView = localStorage.getItem('gpmb.cad.' + curProj) === '1'; } catch (e) { }
+function setCad(v) { cadView = !!v; try { localStorage.setItem('gpmb.cad.' + curProj, cadView ? '1' : '0'); } catch (e) { } draw(); }
 function drawDxf() {
-  if (!dxf) return; var vx0 = wx(-10), vx1 = wx(W + 10), vy0 = wy(H + 10), vy1 = wy(-10), nt = 0;
-  g.lineWidth = 1; g.lineJoin = 'round';
+  if (!dxf) return; var vx0 = wx(-10), vx1 = wx(W + 10), vy0 = wy(H + 10), vy1 = wy(-10), nt = 0, cad = cadView, TMAX = cad ? 3000 : 250;
+  g.lineWidth = 1; g.lineJoin = 'round'; g.lineCap = 'round';
   Object.keys(dxf.layers).forEach(function (k) {
-    var ly = dxf.layers[k]; if (!ly.on) return; g.strokeStyle = ly.c; g.globalAlpha = 0.9;
+    var ly = dxf.layers[k]; if (!ly.on) return; var cur = ''; g.globalAlpha = cad ? 1 : 0.9;
     ly.L.forEach(function (o) {
       if (o.b[2] < vx0 || o.b[0] > vx1 || o.b[3] < vy0 || o.b[1] > vy1) return;
-      if ((o.b[2] - o.b[0]) * view.s < 1.5 && (o.b[3] - o.b[1]) * view.s < 1.5) return;
+      if ((o.b[2] - o.b[0]) * view.s < 1.2 && (o.b[3] - o.b[1]) * view.s < 1.2) return;
+      var col = (cad && o.k) || ly.c; if (col !== cur) { g.strokeStyle = col; cur = col; }
       g.beginPath(); for (var i = 0; i < o.p.length; i += 2) { var px = X(o.p[i]), py = Y(o.p[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.stroke();
     });
     g.globalAlpha = 1;
-    if (view.s > 1.2) { g.fillStyle = ly.c; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; ly.T.forEach(function (o) { if (o.x < vx0 || o.x > vx1 || o.y < vy0 || o.y > vy1 || nt > 250) return; nt++; var fs = Math.max(9, Math.min(16, o.h * view.s)); g.font = fs + 'px sans-serif'; g.fillText(o.t, X(o.x), Y(o.y)); }); }
+    if (cad || view.s > 1.2) ly.T.forEach(function (o) {
+      if (o.x < vx0 || o.x > vx1 || o.y < vy0 || o.y > vy1 || nt > TMAX) return;
+      var fs = cad ? o.h * view.s : Math.max(9, Math.min(16, o.h * view.s)); if (fs < (cad ? 4.5 : 0)) return; nt++;
+      g.fillStyle = (cad && o.k) || ly.c; g.font = fs.toFixed(1) + 'px sans-serif';
+      g.textAlign = o.ha === 1 ? 'center' : o.ha === 2 ? 'right' : 'left'; g.textBaseline = o.va === 3 ? 'top' : o.va === 2 ? 'middle' : o.va === 1 ? 'bottom' : 'alphabetic';
+      if (cad && o.r) { g.save(); g.translate(X(o.x), Y(o.y)); g.rotate(-o.r * D2R); g.fillText(o.t, 0, 0); g.restore(); } else g.fillText(o.t, X(o.x), Y(o.y));
+    });
   });
+  g.textBaseline = 'alphabetic';
 }
 function dxfOpen(f) {
   var ext = (f.name.split('.').pop() || '').toLowerCase(), cad = ext === 'dwg' || ext === 'dgn';
   if (f.size > 120 * 1048576) { toast('File quá lớn (trên 120 MB)'); return; }
   toast(cad ? 'Đang đọc ' + ext.toUpperCase() + ' (lần đầu cần mạng để tải bộ đọc)…' : 'Đang đọc bản vẽ…'); var rd = new FileReader();
-  var fin = function (d) { dxf = d; kvSet('dxf', dxf); var b = dxfBounds(dxf); if (b[0] < 1e17) zoomBox(b[0], b[1], b[2], b[3], 0.9, true); draw(); toast('Đã nạp ' + dxf.n + ' đối tượng, ' + Object.keys(dxf.layers).length + ' layer'); dxfDialog(); };
+  var fin = function (d) { dxf = d; kvSet('dxf', dxf); setCad(true); var b = dxfBounds(dxf); if (b[0] < 1e17) zoomBox(b[0], b[1], b[2], b[3], 0.9, true); draw(); toast('Đã nạp ' + dxf.n + ' đối tượng, ' + Object.keys(dxf.layers).length + ' layer'); dxfDialog(); };
   var build = function (P) {
     try { fin(buildFromEnts(f.name, P, cmNow())); }
     catch (e) { if (!e.needCm) { toast(e.message); return; } getCm().then(function (cm) { try { fin(buildFromEnts(f.name, P, cm)); } catch (e2) { toast(e2.message); } }); }
@@ -1174,6 +1198,7 @@ function dxfDialog() {
   Array.prototype.forEach.call($('dBody').querySelectorAll('[data-l]'), function (c) { c.onchange = function () { dxf.layers[c.getAttribute('data-l')].on = c.checked; kvSet('dxf', dxf); draw(); }; });
 }
 $('fDxf').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (f) dxfOpen(f); };
+$('mView').onclick = function () { $('menu').classList.add('hide'); setCad(!cadView); toast(cadView ? 'Xem như bản vẽ gốc (nền đen)' : 'Xem trên bản đồ nền'); };
 $('mDxf').onclick = function () { $('menu').classList.add('hide'); dxfDialog(); };
 $('mProj').onclick = function () { $('menu').classList.add('hide'); projDialog(); };
 
@@ -1276,25 +1301,45 @@ function buildParcelsFromDrawing(o, cm) {
   var segs = []; o.lines.concat(o.extra ? [o.extra] : []).forEach(function (k) { dxf.layers[k].L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) segs.push([ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3]]); }); });
   if (!segs.length) throw new Error('Layer ranh thửa không có nét nào');
   if (segs.length > 60000) throw new Error('Quá nhiều nét (' + segs.length + ') - hãy chọn đúng layer ranh thửa');
-  var faces = drawFaces(segs, 0.03), texts = [], areas = [], lands = [];
-  if (o.land && dxf.layers[o.land]) dxf.layers[o.land].T.forEach(function (t) { lands.push(t); });
-  if (o.num && dxf.layers[o.num]) dxf.layers[o.num].T.forEach(function (t) { texts.push(t); });
-  if (o.area && dxf.layers[o.area]) dxf.layers[o.area].T.forEach(function (t) { var v = parseFloat(String(t.t).replace(/\./g, '').replace(',', '.')); var v2 = parseFloat(String(t.t).replace(',', '.')); areas.push({ x: t.x, y: t.y, v: isNaN(v2) ? v : v2 }); });
-  var parcels = [], ids = {}, nolab = 0, minA = o.minArea || 2, maxA = o.maxArea || 300000;
+  var faces = drawFaces(segs, 0.03), pool = [], seen = {};
+  [o.num, o.land, o.area].forEach(function (k, ri) { if (k && dxf.layers[k] && !seen[k + ri]) { seen[k + ri] = 1; dxf.layers[k].T.forEach(function (t) { pool.push({ x: t.x, y: t.y, t: String(t.t).trim(), r: ri, ly: k }); }); } });
+  // bỏ chữ trùng (cùng layer được chọn cho nhiều vai trò)
+  var uniq = {}; pool = pool.filter(function (t) { var k = t.ly + '|' + t.x.toFixed(2) + '|' + t.y.toFixed(2) + '|' + t.t; if (uniq[k]) return false; uniq[k] = 1; return true; });
+  var TAG = /^(\d+)\s*[\/ ]\s*(\d+)\s+([A-Z+]{2,8})\s+(\d+(?:[.,]\d+)?)\s*(.*)$/;
+  var num = function (v) { return parseFloat(String(v).replace(',', '.')); };
+  var parcels = [], ids = {}, nolab = 0, minA = o.minArea || 2, maxA = o.maxArea || 300000, nmerged = 0;
   faces.forEach(function (f) {
     var ll = f.map(function (q) { return unmerc(q[0], q[1]); }), geo = Math.abs(sArea(planar(ll, cm)));
     if (geo < minA || geo > maxA) return;
     var xs = f.map(function (q) { return q[0]; }), ys = f.map(function (q) { return q[1]; }), b0 = Math.min.apply(null, xs), b1 = Math.max.apply(null, xs), c0 = Math.min.apply(null, ys), c1 = Math.max.apply(null, ys);
-    var inF = function (t) { return t.x > b0 && t.x < b1 && t.y > c0 && t.y < c1 && inRing(t.x, t.y, f); };
-    var tx = texts.filter(inF), tt = tx.length ? tx[0].t : '', loai = '', cdt = 0, cm0 = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/.exec(tt);
-    if (cm0) { loai = cm0[1]; tt = cm0[2]; cdt = parseFloat(cm0[3].replace(',', '.')); }
-    var ld = lands.filter(inF); if (!loai && ld.length) loai = String(ld[0].t).trim();
-    var ar = areas.filter(function (t) { return t.x > b0 && t.x < b1 && t.y > c0 && t.y < c1 && inRing(t.x, t.y, f); }), dt = cdt > 0 ? cdt : (ar.length && ar[0].v > 0 ? ar[0].v : Math.round(geo * 10) / 10);
-    var name = String(tt || '').trim(); if (!name) { nolab++; name = 'K' + nolab; }
-    var id = name; if (ids[id]) { ids[id]++; id = name + '(' + ids[name] + ')'; } else ids[id] = 1;
-    parcels.push({ id: id, to: o.to || '', thua: id, loai: loai, owner: '', dtNhan: dt, dtThuHoi: 0, dtConLai: dt, status: 0, note: tt ? '' : 'Không có nhãn số thửa trong bản vẽ', ring: ll.concat([ll[0]]) });
+    var tx = pool.filter(function (t) { return t.x > b0 && t.x < b1 && t.y > c0 && t.y < c1 && inRing(t.x, t.y, f); });
+    var thua = '', loai = '', dt = 0, owner = '', to = o.to || '', nums = [], tag = null, cmb = null, words = [];
+    tx.forEach(function (t) {
+      var m;
+      if ((m = TAG.exec(t.t))) { if (!tag) tag = m; }
+      else if ((m = COMB.exec(t.t))) { if (!cmb) cmb = m; }
+      else if (LANDRX.test(t.t)) { words.push(t); }
+      else if (INTRX.test(t.t) || DECRX.test(t.t)) nums.push(t);
+      else if (/[A-Za-zÀ-ỹ]/.test(t.t) && !/\d/.test(t.t) && t.t.length >= 5 && t.t.indexOf(' ') > 0 && !owner) owner = t.t;
+    });
+    nums.sort(function (p, q) { return q.y - p.y; });
+    if (cmb) { loai = cmb[1]; thua = cmb[2]; dt = num(cmb[3]); }
+    else if (nums.length) {
+      var ints = nums.filter(function (t) { return INTRX.test(t.t); }), numL = nums.filter(function (t) { return t.r === 0; }), arL = nums.filter(function (t) { return t.r === 2; });
+      if (o.num && o.area && o.num !== o.area) {   // số thửa và diện tích ở layer khác nhau: theo layer
+        if (numL.length) thua = numL[0].t; if (arL.length) dt = num(arL[0].t);
+      } else if (nums.length === 1) { if (DECRX.test(nums[0].t)) dt = num(nums[0].t); else thua = nums[0].t; }
+      else { var topI = ints.length ? ints[0] : null; if (topI) thua = topI.t; var bot = nums[nums.length - 1]; if (bot && bot !== topI) dt = num(bot.t); }
+    }
+    if (tag) { if (!thua) thua = tag[2]; if (!loai) loai = tag[3]; if (!dt) dt = num(tag[4]); if (!owner && tag[5].trim()) owner = tag[5].trim(); if (!to) to = tag[1]; }
+    if (!loai && words.length) loai = words[0].t;
+    if (!thua) { if (!o.unl) return; nolab++; thua = 'K' + nolab; }
+    var multi = nums.filter(function (t) { return INTRX.test(t.t); }).length > 3; if (multi) nmerged++;
+    if (!(dt > 0)) dt = Math.round(geo * 10) / 10;
+    var id = (to ? to + '/' : '') + thua; if (ids[id]) { ids[id]++; id = id + '(' + ids[id] + ')'; } else ids[id] = 1;
+    parcels.push({ id: id, to: to, thua: thua, loai: loai, owner: owner, dtNhan: dt, dtThuHoi: 0, dtConLai: dt, status: 0, note: multi ? 'Ô có nhiều số thửa - ranh có thể hở, kiểm tra bản vẽ' : (thua.charAt(0) === 'K' && nolab ? 'Không có nhãn số thửa trong bản vẽ' : ''), ring: ll.concat([ll[0]]) });
   });
-  return { v: 1, kind: 'gpmb-package', name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab };
+  return { v: 1, kind: 'gpmb-package', name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab, nmerged: nmerged };
 }
 var COMB = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/, LANDRX = /^[A-Z+]{2,8}$/, INTRX = /^\d+$/, DECRX = /^\d+[.,]\d+$/;
 function isFrameName(n) { return /KHUNG|FRAME|GRID|LUOI|TITLE|TIEUDE|VIEWPORT|DEFPOINTS|KICHTHUOC|DIM|GACHNGANG/i.test(n || ''); }
@@ -1329,22 +1374,22 @@ function layerDialog(goCut) {
   if (!dxf) { toast('Hãy mở bản vẽ nền trước'); return; }
   var st = layerStats(), d = detectLayers(), cfg = layerCfg && dxf && layerCfg.name === dxf.name ? layerCfg : null, ls = Object.keys(dxf.layers).sort();
   var v = function (k) { return cfg && cfg[k] !== undefined ? cfg[k] : d[k]; };
-  var opt = function (sel) { var o = '<option value=""></option>'; ls.forEach(function (k) { var x = st[k]; o += '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(k) + ' (' + x.lines + ' nét' + (x.texts ? ', ' + x.texts + ' chữ' : '') + (x.closed ? ', ' + x.closed + ' kín' : '') + ')</option>'; }); return o + '</select>'; };
+  var opt = function (sel) { var o = '<option value=""></option>'; ls.forEach(function (k) { var x = st[k]; o += '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(k) + '</option>'; }); return o + '</select>'; };
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
   dialog('<h3>Chọn layer trong bản vẽ</h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') +
-    '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><div id="lyOut"></div>' +
+    '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
-  var read = function () { var g = function (i) { return $(i).value; }; layerCfg = { name: dxf.name, line: g('lyLine'), num: g('lyNum'), land: g('lyLand'), area: g('lyArea'), extra: g('lyExtra'), ranh: g('lyRanh'), to: $('lyTo').value.trim() }; kvSet('dxfcfg', layerCfg); return layerCfg; };
+  var read = function () { var g = function (i) { return $(i).value; }; layerCfg = { name: dxf.name, line: g('lyLine'), num: g('lyNum'), land: g('lyLand'), area: g('lyArea'), extra: g('lyExtra'), ranh: g('lyRanh'), to: $('lyTo').value.trim(), unl: $('lyUnl').checked }; kvSet('dxfcfg', layerCfg); return layerCfg; };
   var build = function (c, done) {
     if (!c.line) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Chưa chọn layer ranh thửa.</p>'; return; }
     $('lyOut').innerHTML = '<p>Đang dựng thửa…</p>';
     getCm().then(function (cm) { setTimeout(function () {
       try {
-        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, to: c.to }, cm);
+        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, to: c.to, unl: c.unl }, cm);
         if (!j.parcels.length) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Không dựng được thửa nào. Kiểm tra lại layer ranh thửa và layer nhãn.</p>'; return; }
-        closeDlg(); loadPackage(j); toast('Dựng được ' + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không có nhãn (K1, K2…)' : '')); if (done) done();
+        closeDlg(); loadPackage(j); toast('Dựng được ' + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không nhãn (K1, K2…)' : '') + (j.nmerged ? ', ' + j.nmerged + ' ô nghi hở ranh' : '')); if (done) done();
       } catch (e) { $('lyOut').innerHTML = '<p style="color:#fbbf24">' + esc(e.message) + '</p>'; }
     }, 30); });
   };
