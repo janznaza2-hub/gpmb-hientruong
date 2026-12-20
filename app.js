@@ -1360,9 +1360,19 @@ function buildParcelsFromDrawing(o, cm) {
   (sameLy ? cand.filter(function (t) { return INTRX.test(t.t); }) : cand.filter(function (t) { return t.r === 0 && INTRX.test(t.t); })).forEach(function (T) { if (taken[T.i]) return; taken[T.i] = 1; labels.push({ x: T.x, y: T.y, to: o.to || '', thua: T.t, land: '', area: 0, owner: '', src: [T.i], bare: true }); });
   var words = pool.filter(function (t) { return LANDRX.test(t.t); });
   labels.forEach(function (l) { if (!l.land) { var b = null, bd = M(12); words.forEach(function (w) { var d = Math.hypot(w.x - l.x, w.y - l.y); if (d < bd) { bd = d; b = w; } }); if (b) l.land = b.t; } if (!l.to) l.to = o.to || ''; });
+  // thẻ tâm thửa "tờ thửa LOẠI DT chủ" (chữ đặt tại điểm CENTRD, luôn nằm TRONG thửa) ở BẤT KỲ layer nào: dùng làm điểm đặt nhãn, ghép với nhãn lớn theo số thửa
+  var ntag = 0, tags = [];
+  Object.keys(dxf.layers).forEach(function (k) { dxf.layers[k].T.forEach(function (t) { var v = String(t.t).trim(), mm = TAG.exec(v); if (mm) tags.push({ x: t.x, y: t.y, to: mm[1], thua: mm[2], land: mm[3], area: num(mm[4]), owner: (mm[5] || '').trim() }); }); });
+  var tuniq = {}; tags = tags.filter(function (g) { var k = g.to + '/' + g.thua + '|' + g.x.toFixed(1) + '|' + g.y.toFixed(1); if (tuniq[k]) return false; tuniq[k] = 1; return true; });
+  tags.forEach(function (g) {
+    var b = null, bd = M(80); labels.forEach(function (l) { if (l.thua !== g.thua || l.tp) return; var d = Math.hypot(l.x - g.x, l.y - g.y); if (d < bd) { bd = d; b = l; } });
+    if (b) { b.tp = [g.x, g.y]; b.x = g.x; b.y = g.y; b.area2 = g.area; if (!b.owner) b.owner = g.owner; if (!b.land) b.land = g.land; if (!(b.area > 0)) b.area = g.area; b.to = g.to || b.to; }
+    else { labels.push({ x: g.x, y: g.y, to: g.to, thua: g.thua, land: g.land, area: g.area, owner: g.owner, src: [], tp: [g.x, g.y] }); }
+    ntag++;
+  });
   // mũi tên (LEADER): nhãn có mũi tên là nhãn của thửa Ở ĐẦU MŨI TÊN
   var lds = (dxf && dxf.leaders) || [], nlead = 0;
-  labels.forEach(function (l) { var b = null, bd = M(10); lds.forEach(function (d) { var e = Math.hypot(d.tail[0] - l.x, d.tail[1] - l.y); if (e < bd) { bd = e; b = d; } }); if (b) { l.tip = b.tip; nlead++; } });
+  labels.forEach(function (l) { if (l.tp) return; var b = null, bd = M(10); lds.forEach(function (d) { var e = Math.hypot(d.tail[0] - l.x, d.tail[1] - l.y); if (e < bd) { bd = e; b = d; } }); if (b) { l.tip = b.tip; nlead++; } });
   // ---- 2. các phương án ô kín
   var tolM = [0, 0.4, 1.2, 2.5], plans = [];
   tolM.forEach(function (tm) {
@@ -1396,7 +1406,8 @@ function buildParcelsFromDrawing(o, cm) {
   var ip = function (q) { if (!q.ip) { var p = { pts: new Float64Array(q.ring.length * 2), bb: q.b }; q.ring.forEach(function (c, i) { p.pts[2 * i] = c[0]; p.pts[2 * i + 1] = c[1]; }); q.ip = labelPt(p, [(q.b[0] + q.b[2]) / 2, (q.b[1] + q.b[3]) / 2]); } return q.ip; };
   var overlaps = function (q) { var P = ip(q); return accepted.some(function (a) { return (P[0] > a.b[0] && P[0] < a.b[2] && P[1] > a.b[1] && P[1] < a.b[3] && inRing(P[0], P[1], a.ring)) || (a.ip[0] > q.b[0] && a.ip[0] < q.b[2] && a.ip[1] > q.b[1] && a.ip[1] < q.b[3] && inRing(a.ip[0], a.ip[1], q.ring)); }); };
   // ô chứa nhãn khác chỉ coi là "của thửa khác" khi DT ô khớp DT của nhãn đó (nếu không khớp thì nhãn kia không thể là chủ ô này)
-  var foreign = function (q, l) { if (l.tip) return false; if (inRing(l.x, l.y, q.ring)) return false; return labelsIn(q, l).some(function (m) { return !m.tip && (m.area > 0 ? classify(q.a, m.area) === 2 : false); }); };
+  var clsL = function (a, l) { var c = classify(a, l.area); if (l.area2 > 0) { var c2 = classify(a, l.area2); if (c2 === 2 || (c !== 2 && c2 > c)) c = c2; } return c; };
+  var foreign = function (q, l) { if (l.tip) return false; if (inRing(l.x, l.y, q.ring)) return false; return labelsIn(q, l).some(function (m) { return !m.tip && (m.area > 0 ? clsL(q.a, m) === 2 : false); }); };
   var seedsOf = function (l) { return l.tip ? [l.tip] : [[l.x, l.y]]; };
   var findFor = function (l) {
     var bestChk = null, seenq = {};
@@ -1404,7 +1415,7 @@ function buildParcelsFromDrawing(o, cm) {
       for (var oi = 0; oi < OFF.length * seedsOf(l).length; oi++) {
         var sd = seedsOf(l)[Math.floor(oi / OFF.length)], of = OFF[oi % OFF.length];
         var q = findIn(plans[pi], sd[0] + M(of[0]), sd[1] + M(of[1])); if (!q || seenq[pi + q.key]) continue; seenq[pi + q.key] = 1;
-        var c = classify(q.a, l.area); if (!c) continue; if (claimed[q.key] || overlaps(q)) continue; if (foreign(q, l)) continue;
+        var c = clsL(q.a, l); if (!c) continue; if (claimed[q.key] || overlaps(q)) continue; if (foreign(q, l)) continue;
         if (c === 2) return { q: q, c: 2 };
         var err = Math.abs(Math.log(Math.max(q.a, 1e-6) / Math.max(l.area, 1e-6))); if (!bestChk || err < bestChk.err) bestChk = { q: q, c: c, err: err };
       }
@@ -1415,7 +1426,7 @@ function buildParcelsFromDrawing(o, cm) {
     if (!(l.area > 0)) return null; var R = M(l.tip ? 12 : 40), sd = seedsOf(l)[0];
     for (var pi = 0; pi < plans.length; pi++) {
       var best = null, bd = 1e18;
-      near(plans[pi], sd[0], sd[1], R).forEach(function (q) { var d = ringDist(q, sd[0], sd[1]); if (d > R || d >= bd) return; if (classify(q.a, l.area) !== 2 || claimed[q.key] || overlaps(q) || foreign(q, l)) return; best = q; bd = d; });
+      near(plans[pi], sd[0], sd[1], R).forEach(function (q) { var d = ringDist(q, sd[0], sd[1]); if (d > R || d >= bd) return; if (clsL(q.a, l) !== 2 || claimed[q.key] || overlaps(q) || foreign(q, l)) return; best = q; bd = d; });
       if (best) return { q: best, c: 2 };
     }
     return null;
@@ -1424,12 +1435,31 @@ function buildParcelsFromDrawing(o, cm) {
   var order = labels.filter(function (l) { return l.area > 0; }).concat(labels.filter(function (l) { return !(l.area > 0); }));
   var unres = [], checks = new Map();
   order.forEach(function (l) { var r = findFor(l); if (r.q) accept(l, r, ''); else { unres.push(l); if (r.chk) checks.set(l, r.chk); } });
-  var still = []; unres.forEach(function (l) { var w = findWide(l); if (w) { accept(l, w, 'nhãn nằm ngoài thửa: lấy ô gần nhất có DT khớp'); checks.delete(l); } else still.push(l); }); unres = still;
+  // ghép toàn cục theo diện tích: mọi cặp (nhãn, ô) trong 40 m có DT khớp, chi phí = khoảng cách + sai số DT; chọn cặp rẻ nhất trước (mỗi nhãn / ô dùng 1 lần)
+  var globalAssign = function (list, how) {
+    var prs = [], R = M(40);
+    list.forEach(function (l) {
+      if (!(l.area > 0 || l.area2 > 0)) return; var sd = seedsOf(l)[0], RR = l.tip ? M(12) : R;
+      plans.forEach(function (pl, pi) { near(pl, sd[0], sd[1], RR).forEach(function (q) {
+        var c = clsL(q.a, l); if (c !== 2) return; var d = ringDist(q, sd[0], sd[1]); if (d > RR) return;
+        var ref = Math.abs(q.a - l.area) < Math.abs(q.a - (l.area2 || 1e18)) ? l.area : l.area2, rel = Math.abs(q.a - ref) / Math.max(ref, 1), pen = 0;
+        if (d > 0) labelsIn(q, l).forEach(function (m) { if (!m.tip && m.area > 0 && clsL(q.a, m) === 2) pen += 30 * sc; });
+        prs.push({ l: l, q: q, cost: d / sc + rel * 100 + pen + pi * 0.5 });
+      }); });
+    });
+    prs.sort(function (a, b) { return a.cost - b.cost; });
+    var done = new Set(), got = [];
+    prs.forEach(function (p) { if (done.has(p.l) || claimed[p.q.key] || overlaps(p.q)) return; done.add(p.l); accept(p.l, { q: p.q, c: 2 }, how); got.push(p.l); });
+    return got;
+  };
+  var gotG = globalAssign(unres, 'nhãn nằm ngoài/lẫn vào ô khác: ghép theo diện tích với ô lân cận'); gotG.forEach(function (l) { checks.delete(l); });
+  unres = unres.filter(function (l) { return gotG.indexOf(l) < 0; });
+  var still = []; unres.forEach(function (l) { var w = null; if (w) { accept(l, w, 'nhãn nằm ngoài thửa: lấy ô gần nhất có DT khớp'); checks.delete(l); } else still.push(l); }); unres = still;
   still = []; unres.forEach(function (l) {
     if (!l.alt) { still.push(l); return; }
     var t0 = l.thua, a0 = l.area; l.thua = l.alt.thua; l.area = l.alt.area;
-    var r = findFor(l); if (!r.q) r = findWide(l);
-    if (r && r.q && r.c === 2) { accept(l, r, 'số thửa và diện tích bị đọc ngược'); checks.delete(l); } else { l.thua = t0; l.area = a0; still.push(l); }
+    var r = findFor(l); var ok = false; if (r.q && r.c === 2) { accept(l, r, 'số thửa và diện tích bị đọc ngược'); ok = true; } else ok = globalAssign([l], 'số thửa và diện tích bị đọc ngược').length > 0;
+    if (ok) checks.delete(l); else { l.thua = t0; l.area = a0; still.push(l); }
   }); unres = still;
   var diagnose = function (l) {   // như Engine.Diagnose: vì sao nhãn không có thửa
     var sd = seedsOf(l)[0], best = null, bi = -1;
