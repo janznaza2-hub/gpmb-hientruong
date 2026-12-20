@@ -30,3 +30,11 @@
 - Tùy chọn "Quy theo diện tích nhãn": nhân tỷ lệ DT nhãn / DT ranh để khớp hồ sơ pháp lý (bật mặc định).
 - **Áp dụng** ghi vào từng thửa (DT thu hồi, DT còn lại), có trong Nhật ký để hoàn tác, đồng bộ lên nhóm. Bản máy tính khi nhập kết quả iPhone ghi thêm `thu_hoi_iphone.tsv` trong thư mục dự án.
 - Giới hạn: vùng thu hồi phải là polyline kín không có lỗ; các vùng không nên chồng lên nhau (sẽ bị tính hai lần).
+
+## v15 – Dựng thửa từ bản vẽ trên điện thoại
+- Khi chưa có gói thửa, "Tính diện tích thu hồi" hướng dẫn nạp gói (Menu → Nạp gói dữ liệu từ máy tính…) hoặc **dựng thửa ngay từ bản vẽ đang mở**: chọn layer ranh thửa (nét rời cũng được; tự nối nút giao, chữ T, bỏ đoạn cụt), layer nhãn số thửa, layer diện tích (tùy chọn). Ô không có nhãn được đặt tên K1, K2…
+- Thửa dựng từ bản vẽ chưa có tên chủ, loại đất; muốn đầy đủ vẫn nên nạp gói xuất từ máy tính.
+
+## v16 – Hộp chọn layer như bản độc lập
+- Bản vẽ nền → **Chọn layer, dựng thửa, tính thu hồi…**: hộp chọn Ranh thửa / Nhãn-số thửa / Loại đất / Diện tích / Ranh bổ sung / Ranh thu hồi-dự án, **tự nhận dạng theo nội dung layer** (như LayerDetect), nhớ lựa chọn theo dự án. Hỗ trợ nhãn gộp dạng `LUC 697/106`.
+- Nút **Dựng thửa** (từ bản vẽ) và **Tính thu hồi** (dựng thửa nếu chưa có, rồi tính phần giao với ranh thu hồi).

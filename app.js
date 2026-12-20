@@ -34,7 +34,7 @@ function db() {
 function tx(store, mode, fn) {
   return db().then(function (d) { return new Promise(function (ok, err) { var t = d.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = function () { ok(r && r.result); }; t.onerror = function () { err(t.error); }; }); });
 }
-var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1 };
+var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { dxfcfg: 1, pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1 };
 try { curProj = localStorage.getItem('gpmb.proj') || 'default'; var pj = JSON.parse(localStorage.getItem('gpmb.projs') || 'null'); if (pj && pj.length) projs = pj; if (!projs.some(function (q) { return q.id === curProj; })) curProj = projs[0].id; } catch (e) { }
 function projSave() { try { localStorage.setItem('gpmb.projs', JSON.stringify(projs)); localStorage.setItem('gpmb.proj', curProj); } catch (e) { } }
 function rk(k, pid) { pid = pid || curProj; return PKEYS[k] && pid !== 'default' ? 'p:' + pid + ':' + k : k; }
@@ -1167,8 +1167,8 @@ function dxfDialog() {
   if (!dxf) { dialog('<h3>Bản vẽ nền (DXF)</h3><p>Mở file <b>.dxf</b>, <b>.dwg</b> hoặc <b>.dgn</b> (tọa độ VN-2000 hoặc kinh/vĩ độ) để xem ranh, số thửa, đường… ngay trên bản đồ. DWG/DGN cần mạng ở lần đầu để tải bộ đọc.</p><button id="xOpen" class="pri">Chọn file bản vẽ…</button><button id="xNo">Đóng</button>'); $('xNo').onclick = closeDlg; $('xOpen').onclick = function () { $('fDxf').click(); }; return; }
   var h = '<h3>Bản vẽ nền: ' + esc(dxf.name) + '</h3><p>' + dxf.n + ' đối tượng. Chọn layer cần hiện:</p><div style="max-height:45vh;overflow:auto">';
   Object.keys(dxf.layers).sort().forEach(function (k) { var ly = dxf.layers[k]; h += '<label style="display:block;padding:5px 0"><input type="checkbox" data-l="' + esc(k) + '"' + (ly.on ? ' checked' : '') + '> <span style="display:inline-block;width:12px;height:12px;background:' + ly.c + ';border:1px solid #888"></span> ' + esc(k) + ' <small style="color:#9aa0b8">(' + ly.L.length + ' nét' + (ly.T.length ? ', ' + ly.T.length + ' chữ' : '') + ')</small></label>'; });
-  dialog(h + '</div><button id="xOpen">Mở file khác…</button><button id="xZoom">Phóng tới bản vẽ</button><button id="xDel" class="warn">Gỡ bản vẽ nền</button><button id="xNo" class="pri">Đóng</button>');
-  $('xNo').onclick = closeDlg; $('xOpen').onclick = function () { $('fDxf').click(); };
+  dialog(h + '</div><button id="xOpen">Mở file khác…</button><button id="xLay" class="pri">Chọn layer, dựng thửa, tính thu hồi…</button><button id="xZoom">Phóng tới bản vẽ</button><button id="xDel" class="warn">Gỡ bản vẽ nền</button><button id="xNo" class="pri">Đóng</button>');
+  $('xNo').onclick = closeDlg; $('xOpen').onclick = function () { $('fDxf').click(); }; $('xLay').onclick = function () { layerDialog(); };
   $('xZoom').onclick = function () { var b = dxfBounds(dxf); if (b[0] < 1e17) zoomBox(b[0], b[1], b[2], b[3], 0.9, true); closeDlg(); };
   $('xDel').onclick = function () { if (confirm('Gỡ bản vẽ nền khỏi dự án này?')) { dxf = null; kvSet('dxf', null); draw(); closeDlg(); } };
   Array.prototype.forEach.call($('dBody').querySelectorAll('[data-l]'), function (c) { c.onchange = function () { dxf.layers[c.getAttribute('data-l')].on = c.checked; kvSet('dxf', dxf); draw(); }; });
@@ -1233,6 +1233,131 @@ function cutRegions(layerNames, useShapes) {   // trả về [{name, ll:[[lon,la
   if (useShapes) shapes.forEach(function (sh) { if (sh.kind === 'poly' && sh.pts.length > 2) { var m = sh.pts.map(function (c) { return merc(c[0], c[1]); }), b = [1e18, 1e18, -1e18, -1e18]; m.forEach(function (q) { b[0] = Math.min(b[0], q[0]); b[2] = Math.max(b[2], q[0]); b[1] = Math.min(b[1], q[1]); b[3] = Math.max(b[3], q[1]); }); R.push({ name: 'Vẽ tay' + (sh.label ? ': ' + sh.label : ''), ll: sh.pts.slice(), b: b }); } });
   return R;
 }
+
+// ---------------------------------------------------------------- dựng thửa ngay từ bản vẽ (khi chưa có gói thửa từ máy tính)
+function drawFaces(segs, g) {   // segs: [[x0,y0,x1,y1]] -> các mặt kín [[x,y]...] (ngược chiều kim đồng hồ), nút giao tại điểm cắt/chữ T, gộp điểm theo lưới g
+  var key = function (x, y) { return Math.round(x / g) + ',' + Math.round(y / g); }, vid = {}, V = [];
+  var vtx = function (x, y) { var k = key(x, y), i = vid[k]; if (i === undefined) { i = V.length; vid[k] = i; V.push([Math.round(x / g) * g, Math.round(y / g) * g]); } return i; };
+  var CS = 25, grid = {}, n = segs.length, i, j;
+  var cells = function (s, f) { var x0 = Math.floor(Math.min(s[0], s[2]) / CS), x1 = Math.floor(Math.max(s[0], s[2]) / CS), y0 = Math.floor(Math.min(s[1], s[3]) / CS), y1 = Math.floor(Math.max(s[1], s[3]) / CS); for (var a = x0; a <= x1; a++) for (var b = y0; b <= y1; b++) f(a + ',' + b); };
+  for (i = 0; i < n; i++) (function (i) { cells(segs[i], function (c) { (grid[c] || (grid[c] = [])).push(i); }); })(i);
+  var splits = segs.map(function () { return []; });
+  var dpt = function (px, py, s) { var dx = s[2] - s[0], dy = s[3] - s[1], L = dx * dx + dy * dy; if (L < 1e-18) return [1e9, 0]; var t = ((px - s[0]) * dx + (py - s[1]) * dy) / L; t = Math.max(0, Math.min(1, t)); return [Math.hypot(s[0] + dx * t - px, s[1] + dy * t - py), t]; };
+  for (i = 0; i < n; i++) {
+    var A = segs[i], seen = {};
+    cells(A, function (c) { (grid[c] || []).forEach(function (j) {
+      if (j <= i || seen[j]) return; seen[j] = 1; var B = segs[j];
+      var r1x = A[2] - A[0], r1y = A[3] - A[1], r2x = B[2] - B[0], r2y = B[3] - B[1], den = r1x * r2y - r1y * r2x;
+      if (Math.abs(den) > 1e-12) { var t = ((B[0] - A[0]) * r2y - (B[1] - A[1]) * r2x) / den, u = ((B[0] - A[0]) * r1y - (B[1] - A[1]) * r1x) / den, e1 = g / Math.hypot(r1x, r1y), e2 = g / Math.hypot(r2x, r2y);
+        if (t > -e1 && t < 1 + e1 && u > -e2 && u < 1 + e2) { t = Math.max(0, Math.min(1, t)); u = Math.max(0, Math.min(1, u)); splits[i].push(t); splits[j].push(u); } }
+      [[A[0], A[1]], [A[2], A[3]]].forEach(function (p) { var d = dpt(p[0], p[1], B); if (d[0] < g * 1.5) splits[j].push(d[1]); });
+      [[B[0], B[1]], [B[2], B[3]]].forEach(function (p) { var d = dpt(p[0], p[1], A); if (d[0] < g * 1.5) splits[i].push(d[1]); });
+    }); });
+  }
+  var adj = [], E = {}, addE = function (a, b) { if (a === b) return; var k = a < b ? a + '-' + b : b + '-' + a; if (E[k]) return; E[k] = 1; (adj[a] || (adj[a] = [])).push(b); (adj[b] || (adj[b] = [])).push(a); };
+  for (i = 0; i < n; i++) {
+    var S = segs[i], ts = [0, 1].concat(splits[i]).sort(function (a, b) { return a - b; }), prev = null;
+    ts.forEach(function (t) { var id = vtx(S[0] + (S[2] - S[0]) * t, S[1] + (S[3] - S[1]) * t); if (prev !== null) addE(prev, id); prev = id; });
+  }
+  // cắt cành cụt
+  var deg = function (v) { return adj[v] ? adj[v].length : 0; }, stack = []; for (i = 0; i < V.length; i++) if (deg(i) === 1) stack.push(i);
+  while (stack.length) { var v = stack.pop(); if (deg(v) !== 1) continue; var w = adj[v][0]; adj[v] = []; adj[w].splice(adj[w].indexOf(v), 1); if (deg(w) === 1) stack.push(w); }
+  for (i = 0; i < V.length; i++) if (adj[i] && adj[i].length) adj[i].sort(function (a, b) { return Math.atan2(V[a][1] - V[i][1], V[a][0] - V[i][0]) - Math.atan2(V[b][1] - V[i][1], V[b][0] - V[i][0]); });
+  var used = {}, faces = [];
+  for (i = 0; i < V.length; i++) (adj[i] || []).forEach(function (j0) {
+    if (used[i + '>' + j0]) return; var ring = [], u = i, v2 = j0, guard = 0;
+    while (!used[u + '>' + v2] && guard++ < 100000) { used[u + '>' + v2] = 1; ring.push(V[u]); var a = adj[v2], k = a.indexOf(u), nx = a[(k - 1 + a.length) % a.length]; u = v2; v2 = nx; }
+    if (ring.length >= 3) { var A2 = 0; for (var q = 0; q < ring.length; q++) { var r = ring[(q + 1) % ring.length]; A2 += ring[q][0] * r[1] - r[0] * ring[q][1]; } if (A2 > 0) faces.push(ring); }
+  });
+  return faces;
+}
+function inRing(x, y, r) { var c = false; for (var i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; }
+function buildParcelsFromDrawing(o, cm) {
+  var segs = []; o.lines.concat(o.extra ? [o.extra] : []).forEach(function (k) { dxf.layers[k].L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) segs.push([ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3]]); }); });
+  if (!segs.length) throw new Error('Layer ranh thửa không có nét nào');
+  if (segs.length > 60000) throw new Error('Quá nhiều nét (' + segs.length + ') - hãy chọn đúng layer ranh thửa');
+  var faces = drawFaces(segs, 0.03), texts = [], areas = [], lands = [];
+  if (o.land && dxf.layers[o.land]) dxf.layers[o.land].T.forEach(function (t) { lands.push(t); });
+  if (o.num && dxf.layers[o.num]) dxf.layers[o.num].T.forEach(function (t) { texts.push(t); });
+  if (o.area && dxf.layers[o.area]) dxf.layers[o.area].T.forEach(function (t) { var v = parseFloat(String(t.t).replace(/\./g, '').replace(',', '.')); var v2 = parseFloat(String(t.t).replace(',', '.')); areas.push({ x: t.x, y: t.y, v: isNaN(v2) ? v : v2 }); });
+  var parcels = [], ids = {}, nolab = 0, minA = o.minArea || 2, maxA = o.maxArea || 300000;
+  faces.forEach(function (f) {
+    var ll = f.map(function (q) { return unmerc(q[0], q[1]); }), geo = Math.abs(sArea(planar(ll, cm)));
+    if (geo < minA || geo > maxA) return;
+    var xs = f.map(function (q) { return q[0]; }), ys = f.map(function (q) { return q[1]; }), b0 = Math.min.apply(null, xs), b1 = Math.max.apply(null, xs), c0 = Math.min.apply(null, ys), c1 = Math.max.apply(null, ys);
+    var inF = function (t) { return t.x > b0 && t.x < b1 && t.y > c0 && t.y < c1 && inRing(t.x, t.y, f); };
+    var tx = texts.filter(inF), tt = tx.length ? tx[0].t : '', loai = '', cdt = 0, cm0 = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/.exec(tt);
+    if (cm0) { loai = cm0[1]; tt = cm0[2]; cdt = parseFloat(cm0[3].replace(',', '.')); }
+    var ld = lands.filter(inF); if (!loai && ld.length) loai = String(ld[0].t).trim();
+    var ar = areas.filter(function (t) { return t.x > b0 && t.x < b1 && t.y > c0 && t.y < c1 && inRing(t.x, t.y, f); }), dt = cdt > 0 ? cdt : (ar.length && ar[0].v > 0 ? ar[0].v : Math.round(geo * 10) / 10);
+    var name = String(tt || '').trim(); if (!name) { nolab++; name = 'K' + nolab; }
+    var id = name; if (ids[id]) { ids[id]++; id = name + '(' + ids[name] + ')'; } else ids[id] = 1;
+    parcels.push({ id: id, to: o.to || '', thua: id, loai: loai, owner: '', dtNhan: dt, dtThuHoi: 0, dtConLai: dt, status: 0, note: tt ? '' : 'Không có nhãn số thửa trong bản vẽ', ring: ll.concat([ll[0]]) });
+  });
+  return { v: 1, kind: 'gpmb-package', name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab };
+}
+var COMB = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/, LANDRX = /^[A-Z+]{2,8}$/, INTRX = /^\d+$/, DECRX = /^\d+[.,]\d+$/;
+function isFrameName(n) { return /KHUNG|FRAME|GRID|LUOI|TITLE|TIEUDE|VIEWPORT|DEFPOINTS|KICHTHUOC|DIM|GACHNGANG/i.test(n || ''); }
+function layerStats() {   // đếm theo nội dung từng layer (giống LayerDetect của bản độc lập)
+  var st = {};
+  Object.keys(dxf.layers).forEach(function (k) {
+    var ly = dxf.layers[k], x = { name: k, lines: 0, closed: 0, texts: ly.T.length, comb: 0, ints: 0, land: 0, dec: 0 };
+    ly.L.forEach(function (o) { x.lines += Math.max(1, o.p.length / 2 - 1); if (o.p.length >= 8 && Math.hypot(o.p[0] - o.p[o.p.length - 2], o.p[1] - o.p[o.p.length - 1]) < 0.05) x.closed++; });
+    ly.T.forEach(function (t) { var v = String(t.t).trim(); if (COMB.test(v)) x.comb++; else if (INTRX.test(v)) x.ints++; else if (LANDRX.test(v)) x.land++; else if (DECRX.test(v)) x.dec++; });
+    st[k] = x;
+  });
+  return st;
+}
+function detectLayers() {
+  var st = layerStats(), all = Object.keys(st).map(function (k) { return st[k]; }), r = { line: '', num: '', land: '', area: '', extra: '', ranh: '' };
+  var best = function (f) { var b = null, bv = 0; all.forEach(function (x) { var v = f(x); if (v > bv) { bv = v; b = x; } }); return b; };
+  var ln = best(function (x) { return isFrameName(x.name) ? x.lines * 0.05 : x.lines; }); if (ln && ln.lines >= 20) r.line = ln.name;
+  var cb = best(function (x) { return x.comb; });
+  if (cb && cb.comb >= 3) r.num = cb.name;
+  else {
+    var ld = best(function (x) { return x.land; }), ar = best(function (x) { return x.dec + (/dien.?tich|^dt$/i.test(x.name) ? 1000 : 0); }), nm = best(function (x) { return x.ints + (/so.?thua|^thua$|^sht$/i.test(x.name) ? 1000 : 0) - (ar && x.name === ar.name ? 1e9 : 0); });
+    if (ld && ld.land >= 5) r.land = ld.name; if (ar && ar.dec + ar.ints >= 5) r.area = ar.name; if (nm && nm.ints >= 5) r.num = nm.name;
+    if (!r.area) { var a2 = best(function (x) { return /dien.?tich|^dt$/i.test(x.name) ? x.texts : 0; }); if (a2) r.area = a2.name; }
+  }
+  var rg = best(function (x) { return x.closed >= 1 && x.lines <= 2000 && !isFrameName(x.name) && /^rg$|ranh.?du.?an|thu.?hoi|gpmb|du.?an|ranh.?gioi/i.test(x.name) ? x.closed : 0; });
+  if (!rg) rg = best(function (x) { return x.closed >= 1 && x.lines <= 60 && !isFrameName(x.name) && x.name !== r.line ? x.closed : 0; });
+  if (rg) r.ranh = rg.name;
+  return r;
+}
+var layerCfg = null;
+function layerDialog(goCut) {
+  if (!dxf) { toast('Hãy mở bản vẽ nền trước'); return; }
+  var st = layerStats(), d = detectLayers(), cfg = layerCfg && dxf && layerCfg.name === dxf.name ? layerCfg : null, ls = Object.keys(dxf.layers).sort();
+  var v = function (k) { return cfg && cfg[k] !== undefined ? cfg[k] : d[k]; };
+  var opt = function (sel) { var o = '<option value=""></option>'; ls.forEach(function (k) { var x = st[k]; o += '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(k) + ' (' + x.lines + ' nét' + (x.texts ? ', ' + x.texts + ' chữ' : '') + (x.closed ? ', ' + x.closed + ' kín' : '') + ')</option>'; }); return o + '</select>'; };
+  var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
+  var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
+  dialog('<h3>Chọn layer trong bản vẽ</h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+    row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') +
+    '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><div id="lyOut"></div>' +
+    '<button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
+  var read = function () { var g = function (i) { return $(i).value; }; layerCfg = { name: dxf.name, line: g('lyLine'), num: g('lyNum'), land: g('lyLand'), area: g('lyArea'), extra: g('lyExtra'), ranh: g('lyRanh'), to: $('lyTo').value.trim() }; kvSet('dxfcfg', layerCfg); return layerCfg; };
+  var build = function (c, done) {
+    if (!c.line) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Chưa chọn layer ranh thửa.</p>'; return; }
+    $('lyOut').innerHTML = '<p>Đang dựng thửa…</p>';
+    getCm().then(function (cm) { setTimeout(function () {
+      try {
+        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, to: c.to }, cm);
+        if (!j.parcels.length) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Không dựng được thửa nào. Kiểm tra lại layer ranh thửa và layer nhãn.</p>'; return; }
+        closeDlg(); loadPackage(j); toast('Dựng được ' + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không có nhãn (K1, K2…)' : '')); if (done) done();
+      } catch (e) { $('lyOut').innerHTML = '<p style="color:#fbbf24">' + esc(e.message) + '</p>'; }
+    }, 30); });
+  };
+  $('lyNo').onclick = closeDlg;
+  $('lyBuild').onclick = function () { build(read()); };
+  $('lyCut').onclick = function () {
+    var c = read(), go = function () { cutPreset = c.ranh ? [c.ranh] : []; closeDlg(); cutDialog(); if (c.ranh) { var b = $('cutGo'); if (b) b.click(); } };
+    if (!c.ranh) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Chọn layer ranh thu hồi / dự án (polyline kín).</p>'; return; }
+    if (pkg) go(); else build(c, go);
+  };
+}
+function drawBuildDialog() { layerDialog(); }
+var cutPreset = null;
 var cutRes = null;
 function cutCompute(layerNames, useShapes, scaleLabel) {
   var cm = cmNow(), regs = cutRegions(layerNames, useShapes), rows = [];
@@ -1252,16 +1377,19 @@ function cutCompute(layerNames, useShapes, scaleLabel) {
   return { rows: rows, nreg: regs.length };
 }
 function cutDialog() {
-  if (!pkg) { toast('Hãy nạp gói thửa trước'); return; }
+  if (!pkg) {
+    dialog('<h3>Chưa có gói thửa</h3><p><b>Cách 1:</b> Menu (&#9776;) → <b>Nạp gói dữ liệu từ máy tính…</b> và chọn file gói <code>.json</code> do GPMB trên máy tính xuất (Xuất gói iPhone), hoặc dán link gói.</p><p><b>Cách 2:</b> ' + (dxf ? 'dựng thửa ngay từ bản vẽ đang mở (ranh thửa + số thửa + diện tích).' : 'mở bản vẽ nền (DXF/DWG/DGN) rồi dựng thửa từ bản vẽ.') + '</p>' + (dxf ? '<button id="cdBuild" class="pri">Dựng thửa từ bản vẽ…</button>' : '') + '<button id="cdNo">Đóng</button>');
+    $('cdNo').onclick = closeDlg; if (dxf) $('cdBuild').onclick = drawBuildDialog; return;
+  }
   var layers = []; if (dxf) Object.keys(dxf.layers).sort().forEach(function (k) { var n = 0; dxf.layers[k].L.forEach(function (o) { if (o.p.length >= 8 && Math.hypot(o.p[0] - o.p[o.p.length - 2], o.p[1] - o.p[o.p.length - 1]) < 0.05) n++; }); if (n) layers.push([k, n]); });
   var nsh = shapes.filter(function (x) { return x.kind === 'poly'; }).length;
   var h = '<h3>Tính diện tích thu hồi từ bản vẽ</h3><p>Chọn vùng thu hồi (ranh dự án / ranh giải phóng mặt bằng là <b>polyline kín</b>). App cắt vùng này với từng thửa và tính phần giao.</p>';
   if (!layers.length && !nsh) h += '<p style="color:#fbbf24">Chưa có vùng nào: hãy mở bản vẽ nền (DXF/DWG/DGN) có polyline kín, hoặc vẽ vùng bằng công cụ vẽ.</p>';
-  layers.forEach(function (l) { h += '<label style="display:block;padding:4px 0"><input type="checkbox" data-cl="' + esc(l[0]) + '"> Layer <b>' + esc(l[0]) + '</b> <small>(' + l[1] + ' vùng kín)</small></label>'; });
+  layers.forEach(function (l) { h += '<label style="display:block;padding:4px 0"><input type="checkbox" data-cl="' + esc(l[0]) + '"' + (cutPreset && cutPreset.indexOf(l[0]) >= 0 ? ' checked' : '') + '> Layer <b>' + esc(l[0]) + '</b> <small>(' + l[1] + ' vùng kín)</small></label>'; });
   if (nsh) h += '<label style="display:block;padding:4px 0"><input type="checkbox" id="cutSh"> Vùng vẽ tay <small>(' + nsh + ' vùng)</small></label>';
   h += '<label style="display:block;padding:6px 0"><input type="checkbox" id="cutLb" checked> Quy theo diện tích nhãn (hồ sơ) <small>– nhân tỷ lệ DT nhãn / DT ranh của thửa</small></label><div id="cutOut"></div>';
   dialog(h + '<button id="cutGo" class="pri">Tính</button><button id="cutNo">Đóng</button>');
-  $('cutNo').onclick = closeDlg;
+  $('cutNo').onclick = closeDlg; cutPreset = null;
   $('cutGo').onclick = function () {
     var names = Array.prototype.map.call($('dBody').querySelectorAll('[data-cl]:checked'), function (c) { return c.getAttribute('data-cl'); });
     var r = cutCompute(names, $('cutSh') && $('cutSh').checked, $('cutLb').checked); if (r.err) { $('cutOut').innerHTML = '<p style="color:#fbbf24">' + esc(r.err) + '</p>'; return; }
@@ -1505,8 +1633,8 @@ function demo() {
 // ---------------------------------------------------------------- khởi động
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 resize();
-Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf')]).then(function (r) {
-  hist = r[6] || []; dxf = r[7] || null; edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
+Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf'), kvGet('dxfcfg')]).then(function (r) {
+  hist = r[6] || []; dxf = r[7] || null; layerCfg = r[8] || null; edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
 syncBoot();
