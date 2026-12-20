@@ -1431,12 +1431,21 @@ function buildParcelsFromDrawing(o, cm) {
     var r = findFor(l); if (!r.q) r = findWide(l);
     if (r && r.q && r.c === 2) { accept(l, r, 'số thửa và diện tích bị đọc ngược'); checks.delete(l); } else { l.thua = t0; l.area = a0; still.push(l); }
   }); unres = still;
+  var diagnose = function (l) {   // như Engine.Diagnose: vì sao nhãn không có thửa
+    var sd = seedsOf(l)[0], best = null, bi = -1;
+    for (var pi = 0; pi < plans.length; pi++) { var q = findIn(plans[pi], sd[0], sd[1]); if (q) { best = q; bi = pi; break; } }
+    if (!best) return 'out';
+    var others = labelsIn(best, l).length, lastQ = findIn(plans[plans.length - 1], sd[0], sd[1]) || best, oth2 = labelsIn(lastQ, l).length;
+    if (oth2 > 0) return 'multi:' + oth2 + ':' + lastQ.a.toFixed(0);
+    if (claimed[lastQ.key] || overlaps(lastQ)) return 'taken:' + lastQ.a.toFixed(0);
+    return 'area:' + lastQ.a.toFixed(0);
+  };
   var failed = [];
   unres.forEach(function (l) {
     var c = checks.get(l);
     if (c && !claimed[c.q.key] && !overlaps(c.q)) { accept(l, c, c.c === 3 ? 'Nghi nhãn sai dấu phẩy: DT ranh ' + c.q.a.toFixed(1) + ' / DT nhãn ' + l.area : 'Cần kiểm tra: DT ranh ' + c.q.a.toFixed(1) + ' m² khác DT nhãn ' + l.area + ' m²'); return; }
     if (l.bare && !l.land) return;   // số lẻ không kèm loại đất: có thể là số phụ, không báo lỗi
-    var u = unmerc(l.x, l.y); failed.push({ thua: l.thua, lon: u[0], lat: u[1] });
+    var u = unmerc(l.x, l.y); failed.push({ thua: l.thua, lon: u[0], lat: u[1], why: diagnose(l), area: l.area });
   });
   // ---- 4. xuất thửa
   plans.forEach(function (pl) { pl.list.forEach(function (q) { q.tm = pl.tm; }); });
@@ -1523,9 +1532,13 @@ function layerDialog(goCut) {
   };
 }
 function failDialog(list) {
-  var h = '<h3>' + list.length + ' thửa chưa dựng được</h3><p>Các nhãn này nằm trong ô ranh bị hở hoặc thiếu đường ngăn (không nối được kể cả khe hở 2,5 m) - giống mục "Kiểm tra" của bản độc lập. Bấm vào số thửa để xem vị trí.</p><div style="max-height:40vh;overflow:auto">';
-  list.slice(0, 200).forEach(function (x, i) { h += '<button data-f="' + i + '" style="margin:2px;padding:3px 10px">' + esc(x.thua) + '</button>'; });
-  dialog(h + '</div><button id="fdNo" class="pri">Đóng</button>'); $('fdNo').onclick = closeDlg;
+  var cnt = { out: 0, multi: 0, taken: 0, area: 0 };
+  list.forEach(function (x) { var k = String(x.why || '').split(':')[0]; if (cnt[k] !== undefined) cnt[k]++; });
+  var txt = function (x) { var w = String(x.why || '').split(':'); if (w[0] === 'out') return 'nhãn không nằm trong ô kín nào (ranh hở)'; if (w[0] === 'multi') return 'ô kín chứa thêm ' + w[1] + ' nhãn khác (thiếu đường ngăn), DT ô ' + w[2] + ' m²'; if (w[0] === 'taken') return 'ô DT ' + w[1] + ' m² đã gán cho thửa khác'; if (w[0] === 'area') return 'ô DT ' + w[1] + ' m² lệch DT nhãn ' + x.area + ' m²'; return ''; };
+  var h = '<h3>' + list.length + ' thửa chưa dựng được</h3><p>Ranh hở: <b>' + cnt.out + '</b> · thiếu đường ngăn (ô chứa nhiều nhãn): <b>' + cnt.multi + '</b> · ô đã giao thửa khác: <b>' + cnt.taken + '</b> · lệch diện tích: <b>' + cnt.area + '</b>. Bấm vào dòng để xem vị trí.</p><div style="max-height:44vh;overflow:auto">';
+  list.slice(0, 300).forEach(function (x, i) { h += '<div data-f="' + i + '" style="padding:5px 4px;border-bottom:1px solid #2a2650"><b>' + esc(x.thua) + '</b> <small>' + esc(txt(x)) + '</small></div>'; });
+  dialog(h + '</div><button id="fdCsv">Xuất danh sách (CSV)</button><button id="fdNo" class="pri">Đóng</button>'); $('fdNo').onclick = closeDlg;
+  $('fdCsv').onclick = function () { var c = '\ufeffThửa,Lý do,DT nhãn\r\n'; list.forEach(function (x) { c += [x.thua, '"' + txt(x) + '"', x.area || ''].join(',') + '\r\n'; }); var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([c], { type: 'text/csv' })); a.download = 'thua_chua_dung_duoc.csv'; a.click(); };
   Array.prototype.forEach.call($('dBody').querySelectorAll('[data-f]'), function (b) { b.onclick = function () { var x = list[+b.getAttribute('data-f')], m = merc(x.lon, x.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 4); closeDlg(); draw(); }; });
 }
 function drawBuildDialog() { layerDialog(); }
