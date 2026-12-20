@@ -76,8 +76,20 @@ function prep(p) {
   }
   p.pts = a; p.bb = [x0, y0, x1, y1];
   p.c = Math.abs(A) > 1e-6 ? [x0 + cxs / (3 * A), y0 + cys / (3 * A)] : [(x0 + x1) / 2, (y0 + y1) / 2];
-  var inside = pip(p, p.c[0], p.c[1]); if (!inside) p.c = [(x0 + x1) / 2, (y0 + y1) / 2];
+  p.c = labelPt(p, p.c);
   rekey(p);
+}
+function segD(px, py, ax, ay, bx, by) { var dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0; return Math.hypot(px - ax - t * dx, py - ay - t * dy); }
+function ptDist(p, x, y) { var a = p.pts, n = a.length / 2, d = 1e18; for (var i = 0, j = n - 1; i < n; j = i++) d = Math.min(d, segD(x, y, a[2 * i], a[2 * i + 1], a[2 * j], a[2 * j + 1])); return pip(p, x, y) ? d : -d; }
+// điểm đặt nhãn: điểm trong thửa cách ranh xa nhất (grid + thu nhỏ dần), ưu tiên trọng tâm nếu nằm trong và đủ sâu
+function labelPt(p, c0) {
+  var b = p.bb, w = b[2] - b[0], h = b[3] - b[1], best = null, bd = -1e18;
+  var dc = pip(p, c0[0], c0[1]) ? ptDist(p, c0[0], c0[1]) : -1;
+  var N = 10, st = Math.max(w, h) / N, x, y, d, r;
+  for (x = b[0] + st / 2; x < b[2]; x += st) for (y = b[1] + st / 2; y < b[3]; y += st) { d = ptDist(p, x, y); if (d > bd) { bd = d; best = [x, y]; } }
+  if (!best) return c0;
+  for (r = 0; r < 5; r++) { st /= 2; var cx = best[0], cy = best[1]; for (var i = -2; i <= 2; i++) for (var j = -2; j <= 2; j++) { x = cx + i * st; y = cy + j * st; d = ptDist(p, x, y); if (d > bd) { bd = d; best = [x, y]; } } }
+  return dc >= bd * 0.6 ? c0 : best;
 }
 function pip(p, x, y) {
   var a = p.pts, n = a.length / 2, c = false;
