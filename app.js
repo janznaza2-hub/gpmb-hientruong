@@ -1113,7 +1113,7 @@ function buildFromEnts(name, P, cm) {
   else { mode = (my > 1e6 && mx < 1e6) ? 'en' : (mx > 1e6 && my < 1e6) ? 'ne' : ''; if (!mode) throw new Error('Không nhận ra hệ tọa độ (cần VN-2000 hoặc kinh/vĩ độ)'); if (!cm) { var er = new Error('Cần kinh tuyến trục VN-2000'); er.needCm = true; throw er; } }
   if (mode !== 'wgs') ref = vnRef(mode === 'en' ? my : mx, mode === 'en' ? mx : my, cm);
   var cv = function (x, y) { var ll = mode === 'wgs' ? [x, y] : (mode === 'en' ? vnToWgs(y, x, cm, ref) : vnToWgs(x, y, cm, ref)); return merc(ll[0], ll[1]); };
-  var layers = {}, ent = 0;
+  var layers = {}, ent = 0, leaders = [];
   var get = function (l) { return layers[l] || (layers[l] = { c: aciCol(P.lcol[l] || 7), on: true, L: [], T: [] }); };
   var sc = 1; try { var q0 = cv(xs[0], ys[0]), l0 = unmerc(q0[0], q0[1]); sc = 1 / Math.cos(l0[1] * D2R); } catch (e0) { }
   var addL = function (l, pts, col) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } var ob = { b: b, p: pts }; if (col > 0 && col < 256) ob.k = aciCol(col); get(l).L.push(ob); ent++; };
@@ -1121,6 +1121,7 @@ function buildFromEnts(name, P, cm) {
     var t = e.t, l = e.l || '0', k, q, a;
     if (t === 'LINE' && e.x.length && e.x1 !== undefined) { var A = cv(e.x[0], e.y[0]), B = cv(e.x1, e.y1); addL(l, [A[0], A[1], B[0], B[1]], e.col); }
     else if (t === 'LWPOLYLINE' || t === 'POLYLINE') { var pts = []; for (k = 0; k < e.x.length; k++) { q = cv(e.x[k], e.y[k]); pts.push(q[0], q[1]); } if ((e.f & 1) && pts.length > 2) pts.push(pts[0], pts[1]); addL(l, pts, e.col); }
+    else if (t === 'LEADER' && e.x.length >= 2) { var lp = [], lq; for (k = 0; k < e.x.length; k++) { lq = cv(e.x[k], e.y[k]); lp.push(lq[0], lq[1]); } addL(l, lp, e.col); leaders.push({ tip: [lp[0], lp[1]], tail: [lp[lp.length - 2], lp[lp.length - 1]] }); }
     else if (t === 'CIRCLE' && e.x.length && e.h > 0) { var cp = []; for (k = 0; k <= 24; k++) { a = k / 24 * 2 * Math.PI; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); cp.push(q[0], q[1]); } addL(l, cp, e.col); }
     else if (t === 'ARC' && e.x.length && e.h > 0) { var a0 = (e.a0 || 0) * D2R, a1 = (e.a1 || 0) * D2R; if (a1 <= a0) a1 += 2 * Math.PI; var ap = [], m = Math.max(6, Math.ceil((a1 - a0) / (Math.PI / 12))); for (k = 0; k <= m; k++) { a = a0 + (a1 - a0) * k / m; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); ap.push(q[0], q[1]); } addL(l, ap, e.col); }
     else if ((t === 'TEXT' || t === 'MTEXT') && e.x.length && e.s) {
@@ -1130,7 +1131,7 @@ function buildFromEnts(name, P, cm) {
       q = cv(ax, ay); var tx = dxfText(e.s); if (tx) { var to = { x: q[0], y: q[1], t: tx.slice(0, 60), h: (e.h || 1) * sc }; if (rot) to.r = Math.round(rot * 10) / 10; if (ha) to.ha = ha; if (va) to.va = va; if (e.col > 0 && e.col < 256) to.k = aciCol(e.col); get(l).T.push(to); ent++; }
     }
   });
-  return { name: name, mode: mode, n: ent, layers: layers };
+  return { name: name, mode: mode, n: ent, layers: layers, leaders: leaders };
 }
 
 // ---------------------------------------------------------------- đọc DWG / DGN (V7, V8) / DXF nhị phân ngay trong trình duyệt bằng cadkit-wasm
@@ -1327,6 +1328,8 @@ function drawFaces(segs, g, tol, dangleOnly) {
 }
 function inRing(x, y, r) { var c = false; for (var i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; }
 function buildParcelsFromDrawing(o, cm) {
+  // Thuật toán theo Engine.cs của bản độc lập: dựng các ô kín nhiều phương án khe hở -> đi từ NHÃN, chọn ô chứa điểm nhãn có DT khớp nhãn
+  // (<=6% hoặc 2,5 m²) -> quét rộng 40 m cho nhãn nằm NGOÀI thửa -> thử đảo số thửa/diện tích -> ô "cần kiểm tra" -> báo lỗi.
   var segs = []; o.lines.concat(o.extra ? [o.extra] : []).forEach(function (k) { dxf.layers[k].L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) segs.push([ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3]]); }); });
   if (!segs.length) throw new Error('Layer ranh thửa không có nét nào');
   if (segs.length > 60000) throw new Error('Quá nhiều nét (' + segs.length + ') - hãy chọn đúng layer ranh thửa');
@@ -1337,54 +1340,125 @@ function buildParcelsFromDrawing(o, cm) {
   var TAG = /^(\d+)\s*[\/ ]\s*(\d+)\s+([A-Z+]{2,8})\s+(\d+(?:[.,]\d+)?)\s*(.*)$/;
   var num = function (v) { return parseFloat(String(v).replace(',', '.')); };
   var sameLy = !(o.num && o.area && o.num !== o.area);
-  var used = {}, parcels = [], ids = {}, nolab = 0, nmerged = 0, minA = o.minArea || 2, maxA = o.maxArea || 300000, sc = 1 / Math.cos(0.37);
-  var tolM = [0, 0.4, 1.2, 2.5];   // mét: giống các phương án khe hở của engine (0,05 → 0,5 → 1,5)
-  var pending = {};
-  tolM.forEach(function (tm, pi) {
-    var faces = drawFaces(segs, 0.03, tm * 1.08, false);
-    faces.forEach(function (f) {
-      var ll = f.map(function (q) { return unmerc(q[0], q[1]); }), geo = Math.abs(sArea(planar(ll, cm)));
-      if (geo < minA || geo > maxA) return;
-      var xs = f.map(function (q) { return q[0]; }), ys = f.map(function (q) { return q[1]; }), b0 = Math.min.apply(null, xs), b1 = Math.max.apply(null, xs), c0 = Math.min.apply(null, ys), c1 = Math.max.apply(null, ys);
-      var tx = pool.filter(function (t) { return t.x > b0 && t.x < b1 && t.y > c0 && t.y < c1 && inRing(t.x, t.y, f); });
-      var tags = [], cmbs = [], words = [], nums = [], owner = '', m;
-      tx.forEach(function (t) {
-        if ((m = TAG.exec(t.t))) { t.m = m; tags.push(t); } else if ((m = COMB.exec(t.t))) { t.m = m; cmbs.push(t); } else if (LANDRX.test(t.t)) words.push(t);
-        else if (INTRX.test(t.t) || DECRX.test(t.t)) nums.push(t);
-        else if (/[A-Za-zÀ-ỹ]/.test(t.t) && !/\d/.test(t.t) && t.t.length >= 5 && t.t.indexOf(' ') > 0 && !owner) owner = t.t;
-      });
-      var ints = nums.filter(function (t) { return INTRX.test(t.t); }), numL = nums.filter(function (t) { return t.r === 0; });
-      var anchors = tags.length ? tags : (cmbs.length ? cmbs : (sameLy ? ints : numL.filter(function (t) { return INTRX.test(t.t); })));
-      var n = tags.length ? tags.length : (cmbs.length ? cmbs.length : (sameLy ? Math.ceil(ints.length / 2) : anchors.length));
-      if (!anchors.length) { if (!o.unl || pi < tolM.length - 1) return; }
-      if (anchors.length && anchors.every(function (t) { return used[t.i]; })) return;
-      if (n > 1) { if (pi === tolM.length - 1) nmerged++; return; }   // nhiều nhãn trong 1 ô: ranh hở / thiếu đường ngăn -> thử dung sai lớn hơn
-      nums.sort(function (p, q) { return q.y - p.y; });
-      var thua = '', loai = '', dt = 0, to = o.to || '';
-      if (cmbs.length) { loai = cmbs[0].m[1]; thua = cmbs[0].m[2]; dt = num(cmbs[0].m[3]); }
-      else if (nums.length) {
-        if (!sameLy) { if (numL.length) thua = numL[0].t; var arL = nums.filter(function (t) { return t.r === 2; }); if (arL.length) dt = num(arL[0].t); }
-        else if (nums.length === 1) { if (DECRX.test(nums[0].t)) dt = num(nums[0].t); else thua = nums[0].t; }
-        else { var topI = ints.length ? ints.slice().sort(function (p, q) { return q.y - p.y; })[0] : null; if (topI) thua = topI.t; var bot = nums[nums.length - 1]; if (bot && bot !== topI) dt = num(bot.t); }
-      }
-      if (tags.length) { var tg = tags[0].m; if (!thua) thua = tg[2]; if (!loai) loai = tg[3]; if (!dt) dt = num(tg[4]); if (!owner && tg[5].trim()) owner = tg[5].trim(); if (!to) to = tg[1]; }
-      if (!loai && words.length) loai = words[0].t;
-      var unl = false; if (!thua) { nolab++; thua = 'K' + nolab; unl = true; }
-      if (!(dt > 0)) dt = Math.round(geo * 10) / 10;
-      var id = (to ? to + '/' : '') + thua; if (ids[id]) { ids[id]++; id = id + '(' + ids[id] + ')'; } else ids[id] = 1;
-      tx.forEach(function (t) { used[t.i] = 1; });
-      parcels.push({ id: id, to: to, thua: thua, loai: loai, owner: owner, dtNhan: dt, dtThuHoi: 0, dtConLai: dt, status: 0, note: (unl ? 'Không có nhãn số thửa trong bản vẽ' : '') + (pi > 0 ? (unl ? '; ' : '') + 'dựng với khe hở ' + tm + ' m' : ''), ring: ll.concat([ll[0]]) });
-    });
-  });
-  // nhãn chưa dựng được thửa
-  var failed = [], wordsAll = pool.filter(function (t) { return LANDRX.test(t.t); });
+  var sc = 1 / Math.cos(0.37), M = function (m) { return m * sc; };
+  // ---- 1. dựng danh sách nhãn
+  var labels = [], taken = {}, m;
   pool.forEach(function (t) {
-    if (used[t.i]) return; var m = TAG.exec(t.t) || COMB.exec(t.t), th = '';
-    if (m) th = m[2];
-    else if (INTRX.test(t.t) && (sameLy || t.r === 0) && wordsAll.some(function (w) { return !used[w.i] && Math.abs(w.x - t.x) < 8 && w.y < t.y && t.y - w.y < 12; })) th = t.t;   // số đứng trên chữ loại đất = số thửa
-    else if (INTRX.test(t.t) && !sameLy && t.r === 0) th = t.t;
-    if (th) { var u = unmerc(t.x, t.y); failed.push({ thua: th, lon: u[0], lat: u[1] }); }
+    if ((m = TAG.exec(t.t))) { taken[t.i] = 1; labels.push({ x: t.x, y: t.y, to: m[1], thua: m[2], land: m[3], area: num(m[4]), owner: (m[5] || '').trim(), src: [t.i] }); }
+    else if ((m = COMB.exec(t.t))) { taken[t.i] = 1; labels.push({ x: t.x, y: t.y, to: o.to || '', thua: m[2], land: m[1], area: num(m[3]), owner: '', src: [t.i] }); }
   });
+  var cand = pool.filter(function (t) { return !taken[t.i] && (INTRX.test(t.t) || DECRX.test(t.t)); }), pairs = [];
+  if (sameLy) {
+    var tops = cand.filter(function (t) { return INTRX.test(t.t); });
+    tops.forEach(function (T) { cand.forEach(function (B) { if (B === T) return; var dy = T.y - B.y, dx = Math.abs(T.x - B.x); if (dy > M(0.3) && dy < M(16) && dx < M(6)) pairs.push([Math.hypot(dx, dy * 1.5), T, B]); }); });
+  } else {
+    cand.filter(function (t) { return t.r === 0 && INTRX.test(t.t); }).forEach(function (T) { cand.filter(function (t) { return t.r === 2; }).forEach(function (B) { var d = Math.hypot(T.x - B.x, T.y - B.y); if (d < M(14)) pairs.push([d, T, B]); }); });
+  }
+  pairs.sort(function (a, b) { return a[0] - b[0]; });
+  pairs.forEach(function (p) { var T = p[1], B = p[2]; if (taken[T.i] || taken[B.i]) return; taken[T.i] = taken[B.i] = 1; var alt = INTRX.test(B.t);
+    labels.push({ x: (T.x + B.x) / 2, y: (T.y + B.y) / 2, to: o.to || '', thua: T.t, land: '', area: num(B.t), owner: '', src: [T.i, B.i], alt: alt ? { thua: B.t, area: num(T.t) } : null }); });
+  (sameLy ? cand.filter(function (t) { return INTRX.test(t.t); }) : cand.filter(function (t) { return t.r === 0 && INTRX.test(t.t); })).forEach(function (T) { if (taken[T.i]) return; taken[T.i] = 1; labels.push({ x: T.x, y: T.y, to: o.to || '', thua: T.t, land: '', area: 0, owner: '', src: [T.i], bare: true }); });
+  var words = pool.filter(function (t) { return LANDRX.test(t.t); });
+  labels.forEach(function (l) { if (!l.land) { var b = null, bd = M(12); words.forEach(function (w) { var d = Math.hypot(w.x - l.x, w.y - l.y); if (d < bd) { bd = d; b = w; } }); if (b) l.land = b.t; } if (!l.to) l.to = o.to || ''; });
+  // mũi tên (LEADER): nhãn có mũi tên là nhãn của thửa Ở ĐẦU MŨI TÊN
+  var lds = (dxf && dxf.leaders) || [], nlead = 0;
+  labels.forEach(function (l) { var b = null, bd = M(10); lds.forEach(function (d) { var e = Math.hypot(d.tail[0] - l.x, d.tail[1] - l.y); if (e < bd) { bd = e; b = d; } }); if (b) { l.tip = b.tip; nlead++; } });
+  // ---- 2. các phương án ô kín
+  var tolM = [0, 0.4, 1.2, 2.5], plans = [];
+  tolM.forEach(function (tm) {
+    var faces = drawFaces(segs, 0.03, tm * 1.08, false), list = [];
+    faces.forEach(function (f) {
+      var xs = f.map(function (q) { return q[0]; }), ys = f.map(function (q) { return q[1]; });
+      var ll = f.map(function (q) { return unmerc(q[0], q[1]); }), geo = Math.abs(sArea(planar(ll, cm)));
+      if (geo < (o.minArea || 2) || geo > 300000) return;
+      var q = { ring: f, ll: ll, a: geo, b: [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)] };
+      q.key = Math.round(geo * 100) + '|' + Math.round((q.b[0] + q.b[2]) / 2 * 10) / 10 + '|' + Math.round((q.b[1] + q.b[3]) / 2 * 10) / 10;
+      list.push(q);
+    });
+    var G = {}, CS = 40; list.forEach(function (q, i) { for (var a = Math.floor(q.b[0] / CS); a <= Math.floor(q.b[2] / CS); a++) for (var b = Math.floor(q.b[1] / CS); b <= Math.floor(q.b[3] / CS); b++) (G[a + ',' + b] || (G[a + ',' + b] = [])).push(q); });
+    plans.push({ tm: tm, list: list, G: G, CS: CS });
+  });
+  var near = function (pl, x, y, R) { var out = [], seenq = {}; for (var a = Math.floor((x - R) / pl.CS); a <= Math.floor((x + R) / pl.CS); a++) for (var b = Math.floor((y - R) / pl.CS); b <= Math.floor((y + R) / pl.CS); b++) (pl.G[a + ',' + b] || []).forEach(function (q) { if (seenq[q.key + q.a]) return; seenq[q.key + q.a] = 1; if (x + R >= q.b[0] && x - R <= q.b[2] && y + R >= q.b[1] && y - R <= q.b[3]) out.push(q); }); return out; };
+  var ringDist = function (q, x, y) { if (inRing(x, y, q.ring)) return 0; var d = 1e18, r = q.ring; for (var i = 0, j = r.length - 1; i < r.length; j = i++) d = Math.min(d, segD(x, y, r[i][0], r[i][1], r[j][0], r[j][1])); return d; };
+  var findIn = function (pl, x, y) { var best = null; near(pl, x, y, 0).forEach(function (q) { if (x > q.b[0] && x < q.b[2] && y > q.b[1] && y < q.b[3] && inRing(x, y, q.ring) && (!best || q.a < best.a)) best = q; }); return best; };
+  var classify = function (a, lab) {
+    if (lab <= 0) return a <= 15000 ? 2 : 0;
+    if (Math.abs(a - lab) <= Math.max(0.06 * lab, 2.5)) return 2;
+    var fs = [10, 100, 0.1, 0.01]; for (var i = 0; i < fs.length; i++) if (Math.abs(a - lab * fs[i]) <= Math.max(0.06 * lab * fs[i], 2.5)) return 3;
+    var up = lab >= 1000 ? 1.25 : 3; if (a > 0.25 * lab && a < up * lab) return 1;
+    if (lab < 20 && a <= Math.max(10 * lab, 50)) return 1; return 0;
+  };
+  // ---- 3. chọn ô cho từng nhãn
+  var OFF = [[0, 0]]; [0.15, 0.3, 0.5, 0.8, 1.5, 3.5].forEach(function (r) { for (var k = 0; k < 8; k++) OFF.push([r * Math.cos(k * Math.PI / 4), r * Math.sin(k * Math.PI / 4)]); });
+  var lgrid = {}, LC = 30; labels.forEach(function (l) { var k = Math.floor(l.x / LC) + ',' + Math.floor(l.y / LC); (lgrid[k] || (lgrid[k] = [])).push(l); });
+  var labelsIn = function (q, except) { var out = []; for (var a = Math.floor(q.b[0] / LC); a <= Math.floor(q.b[2] / LC); a++) for (var b = Math.floor(q.b[1] / LC); b <= Math.floor(q.b[3] / LC); b++) (lgrid[a + ',' + b] || []).forEach(function (l) { if (l !== except && l.x > q.b[0] && l.x < q.b[2] && l.y > q.b[1] && l.y < q.b[3] && inRing(l.x, l.y, q.ring)) out.push(l); }); return out; };
+  var claimed = {}, accepted = [], rows = [];
+  var ip = function (q) { if (!q.ip) { var p = { pts: new Float64Array(q.ring.length * 2), bb: q.b }; q.ring.forEach(function (c, i) { p.pts[2 * i] = c[0]; p.pts[2 * i + 1] = c[1]; }); q.ip = labelPt(p, [(q.b[0] + q.b[2]) / 2, (q.b[1] + q.b[3]) / 2]); } return q.ip; };
+  var overlaps = function (q) { var P = ip(q); return accepted.some(function (a) { return (P[0] > a.b[0] && P[0] < a.b[2] && P[1] > a.b[1] && P[1] < a.b[3] && inRing(P[0], P[1], a.ring)) || (a.ip[0] > q.b[0] && a.ip[0] < q.b[2] && a.ip[1] > q.b[1] && a.ip[1] < q.b[3] && inRing(a.ip[0], a.ip[1], q.ring)); }); };
+  // ô chứa nhãn khác chỉ coi là "của thửa khác" khi DT ô khớp DT của nhãn đó (nếu không khớp thì nhãn kia không thể là chủ ô này)
+  var foreign = function (q, l) { if (l.tip) return false; if (inRing(l.x, l.y, q.ring)) return false; return labelsIn(q, l).some(function (m) { return !m.tip && (m.area > 0 ? classify(q.a, m.area) === 2 : false); }); };
+  var seedsOf = function (l) { return l.tip ? [l.tip] : [[l.x, l.y]]; };
+  var findFor = function (l) {
+    var bestChk = null, seenq = {};
+    for (var pi = 0; pi < plans.length; pi++) {
+      for (var oi = 0; oi < OFF.length * seedsOf(l).length; oi++) {
+        var sd = seedsOf(l)[Math.floor(oi / OFF.length)], of = OFF[oi % OFF.length];
+        var q = findIn(plans[pi], sd[0] + M(of[0]), sd[1] + M(of[1])); if (!q || seenq[pi + q.key]) continue; seenq[pi + q.key] = 1;
+        var c = classify(q.a, l.area); if (!c) continue; if (claimed[q.key] || overlaps(q)) continue; if (foreign(q, l)) continue;
+        if (c === 2) return { q: q, c: 2 };
+        var err = Math.abs(Math.log(Math.max(q.a, 1e-6) / Math.max(l.area, 1e-6))); if (!bestChk || err < bestChk.err) bestChk = { q: q, c: c, err: err };
+      }
+    }
+    return { chk: bestChk };
+  };
+  var findWide = function (l) {
+    if (!(l.area > 0)) return null; var R = M(l.tip ? 12 : 40), sd = seedsOf(l)[0];
+    for (var pi = 0; pi < plans.length; pi++) {
+      var best = null, bd = 1e18;
+      near(plans[pi], sd[0], sd[1], R).forEach(function (q) { var d = ringDist(q, sd[0], sd[1]); if (d > R || d >= bd) return; if (classify(q.a, l.area) !== 2 || claimed[q.key] || overlaps(q) || foreign(q, l)) return; best = q; bd = d; });
+      if (best) return { q: best, c: 2 };
+    }
+    return null;
+  };
+  var accept = function (l, r, how) { claimed[r.q.key] = 1; ip(r.q); accepted.push(r.q); rows.push({ l: l, q: r.q, c: r.c, how: how }); };
+  var order = labels.filter(function (l) { return l.area > 0; }).concat(labels.filter(function (l) { return !(l.area > 0); }));
+  var unres = [], checks = new Map();
+  order.forEach(function (l) { var r = findFor(l); if (r.q) accept(l, r, ''); else { unres.push(l); if (r.chk) checks.set(l, r.chk); } });
+  var still = []; unres.forEach(function (l) { var w = findWide(l); if (w) { accept(l, w, 'nhãn nằm ngoài thửa: lấy ô gần nhất có DT khớp'); checks.delete(l); } else still.push(l); }); unres = still;
+  still = []; unres.forEach(function (l) {
+    if (!l.alt) { still.push(l); return; }
+    var t0 = l.thua, a0 = l.area; l.thua = l.alt.thua; l.area = l.alt.area;
+    var r = findFor(l); if (!r.q) r = findWide(l);
+    if (r && r.q && r.c === 2) { accept(l, r, 'số thửa và diện tích bị đọc ngược'); checks.delete(l); } else { l.thua = t0; l.area = a0; still.push(l); }
+  }); unres = still;
+  var failed = [];
+  unres.forEach(function (l) {
+    var c = checks.get(l);
+    if (c && !claimed[c.q.key] && !overlaps(c.q)) { accept(l, c, c.c === 3 ? 'Nghi nhãn sai dấu phẩy: DT ranh ' + c.q.a.toFixed(1) + ' / DT nhãn ' + l.area : 'Cần kiểm tra: DT ranh ' + c.q.a.toFixed(1) + ' m² khác DT nhãn ' + l.area + ' m²'); return; }
+    if (l.bare && !l.land) return;   // số lẻ không kèm loại đất: có thể là số phụ, không báo lỗi
+    var u = unmerc(l.x, l.y); failed.push({ thua: l.thua, lon: u[0], lat: u[1] });
+  });
+  // ---- 4. xuất thửa
+  plans.forEach(function (pl) { pl.list.forEach(function (q) { q.tm = pl.tm; }); });
+  var parcels = [], ids = {}, nolab = 0, nmerged = 0, ownT = pool.filter(function (t) { return !taken[t.i] && /[A-Za-zÀ-ỹ]/.test(t.t) && !/\d/.test(t.t) && t.t.length >= 5 && t.t.indexOf(' ') > 0; });
+  rows.forEach(function (r) {
+    var l = r.l, q = r.q, owner = l.owner;
+    if (!owner) { var tt = ownT.filter(function (t) { return t.x > q.b[0] && t.x < q.b[2] && t.y > q.b[1] && t.y < q.b[3] && inRing(t.x, t.y, q.ring); }); if (tt.length) owner = tt[0].t; }
+    var dt = l.area > 0 ? l.area : Math.round(q.a * 10) / 10, id = (l.to ? l.to + '/' : '') + l.thua; if (ids[id]) { ids[id]++; id = id + '(' + ids[id] + ')'; } else ids[id] = 1;
+    var notes = []; if (r.how) notes.push(r.how); if (q.tm > 0) notes.push('dựng với khe hở ' + q.tm + ' m');
+    parcels.push({ id: id, to: l.to, thua: l.thua, loai: l.land, owner: owner, dtNhan: dt, dtThuHoi: 0, dtConLai: dt, status: 0, note: notes.join('; '), ring: q.ll.concat([q.ll[0]]) });
+  });
+  if (o.unl) {   // ô không có nhãn (kênh/đường/phần còn lại)
+    var inAcc = function (x, y) { return accepted.some(function (a) { return x > a.b[0] && x < a.b[2] && y > a.b[1] && y < a.b[3] && inRing(x, y, a.ring); }); };
+    var mx = 0; labels.forEach(function (l) { var n = parseInt(l.thua, 10); if (n > mx) mx = n; });
+    var made = [];
+    plans.forEach(function (pl) { pl.list.forEach(function (q) {
+      if (q.a < (o.minArea || 2) || q.a > 15000) return; var P = ip(q); if (inAcc(P[0], P[1]) || labelsIn(q, null).length) return;
+      if (made.some(function (a) { return P[0] > a.b[0] && P[0] < a.b[2] && P[1] > a.b[1] && P[1] < a.b[3] && inRing(P[0], P[1], a.ring); })) return;
+      made.push(q); nolab++; mx++; var id2 = (o.to ? o.to + '/' : '') + mx;
+      parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
+    }); });
+  }
   return { v: 1, kind: 'gpmb-package', name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab, nmerged: nmerged, failed: failed };
 }
 var COMB = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/, LANDRX = /^[A-Z+]{2,8}$/, INTRX = /^\d+$/, DECRX = /^\d+[.,]\d+$/;
