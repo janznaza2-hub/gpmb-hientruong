@@ -34,13 +34,19 @@ function db() {
 function tx(store, mode, fn) {
   return db().then(function (d) { return new Promise(function (ok, err) { var t = d.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = function () { ok(r && r.result); }; t.onerror = function () { err(t.error); }; }); });
 }
-function kvGet(k) { return tx('kv', 'readonly', function (s) { return s.get(k); }).catch(function () { noDb = true; return memKv[k]; }); }
-function kvSet(k, v) { memKv[k] = v; return tx('kv', 'readwrite', function (s) { return s.put(v, k); }).catch(function () { noDb = true; }); }
-function photoAdd(o) { return tx('photos', 'readwrite', function (s) { return s.add(o); }).catch(function () { noDb = true; memPhotos.push(o); o.id = memPhotos.length; }); }
-function photoAll() { return tx('photos', 'readonly', function (s) { return s.getAll(); }).then(function (r) { return r || []; }).catch(function () { return memPhotos.slice(); }); }
-function photoPut(o) { return tx('photos', 'readwrite', function (s) { return s.put(o); }).catch(function () { }); }
+var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1 };
+try { curProj = localStorage.getItem('gpmb.proj') || 'default'; var pj = JSON.parse(localStorage.getItem('gpmb.projs') || 'null'); if (pj && pj.length) projs = pj; if (!projs.some(function (q) { return q.id === curProj; })) curProj = projs[0].id; } catch (e) { }
+function projSave() { try { localStorage.setItem('gpmb.projs', JSON.stringify(projs)); localStorage.setItem('gpmb.proj', curProj); } catch (e) { } }
+function rk(k, pid) { pid = pid || curProj; return PKEYS[k] && pid !== 'default' ? 'p:' + pid + ':' + k : k; }
+function kvGet(k) { k = rk(k); return tx('kv', 'readonly', function (s) { return s.get(k); }).catch(function () { noDb = true; return memKv[k]; }); }
+function kvSet(k, v) { k = rk(k); memKv[k] = v; return tx('kv', 'readwrite', function (s) { return s.put(v, k); }).catch(function () { noDb = true; }); }
+function kvDelProj(pid) { return Promise.all(Object.keys(PKEYS).map(function (k) { var kk = rk(k, pid); return tx('kv', 'readwrite', function (s) { return s.delete(kk); }).catch(function () { }); })); }
+function photoAdd(o) { o.proj = o.proj || curProj; return tx('photos', 'readwrite', function (s) { return s.add(o); }).catch(function () { noDb = true; memPhotos.push(o); o.id = memPhotos.length; }); }
+function photoAllRaw() { return tx('photos', 'readonly', function (s) { return s.getAll(); }).then(function (r) { return r || []; }).catch(function () { return memPhotos.slice(); }); }
+function photoAll() { return photoAllRaw().then(function (r) { return r.filter(function (x) { return (x.proj || 'default') === curProj; }); }); }
+function photoPut(o) { o.proj = o.proj || curProj; return tx('photos', 'readwrite', function (s) { return s.put(o); }).catch(function () { }); }
 function photoDel(id) { return tx('photos', 'readwrite', function (s) { return s.delete(id); }).catch(function () { memPhotos = memPhotos.filter(function (p) { return p.id !== id; }); }); }
-function photoClear() { memPhotos = []; return tx('photos', 'readwrite', function (s) { return s.clear(); }).catch(function () { }); }
+function photoClear(pid) { pid = pid || curProj; memPhotos = memPhotos.filter(function (x) { return (x.proj || 'default') !== pid; }); return photoAllRaw().then(function (r) { return Promise.all(r.filter(function (x) { return (x.proj || 'default') === pid; }).map(function (x) { return photoDel(x.id); })); }); }
 
 // ---------------------------------------------------------------- trạng thái
 var pkg = null, edits = {}, pins = [], shapes = [], splits = [], tomb = [], sel = null, selPin = null, selShape = null, tool = null, filt = [true, true, true, true, true];
@@ -57,8 +63,8 @@ var me = null, watchId = null;
 function stOf(p) { var e = edits[p.id]; return e && e.status != null ? e.status : (p.status | 0); }
 function noteOf(p) { var e = edits[p.id]; return e && e.note != null ? e.note : (p.note || ''); }
 function ownerOf(p) { var e = edits[p.id]; return e && e.owner != null ? e.owner : (p.owner || ''); }
-function stripE(e) { return { thua: e.thua, status: e.status, note: e.note, owner: e.owner, phone: e.phone, cccd: e.cccd, addr: e.addr, time: e.time }; }
-function rekey(p) { var e = edits[p.id] || {}; if (p.thua0 === undefined) p.thua0 = p.thua; p.thua = e.thua ? e.thua : p.thua0; p.key = norm(p.id + ' ' + p.to + ' ' + p.thua + ' ' + ownerOf(p) + ' ' + p.loai + ' ' + (e.phone || '')); }
+function stripE(e) { return { cut: e.cut, cutSrc: e.cutSrc, thua: e.thua, status: e.status, note: e.note, owner: e.owner, phone: e.phone, cccd: e.cccd, addr: e.addr, time: e.time }; }
+function rekey(p) { var e = edits[p.id] || {}; if (p.thua0 === undefined) p.thua0 = p.thua; p.thua = e.thua ? e.thua : p.thua0; if (p.cut0 === undefined) { p.cut0 = p.dtThuHoi; p.rest0 = p.dtConLai; } if (e.cut !== undefined && e.cut !== null) { p.dtThuHoi = e.cut; p.dtConLai = Math.max(0, Math.round(((p.dtNhan || 0) - e.cut) * 10) / 10); } else { p.dtThuHoi = p.cut0; p.dtConLai = p.rest0; } p.key = norm(p.id + ' ' + p.to + ' ' + p.thua + ' ' + ownerOf(p) + ' ' + p.loai + ' ' + (e.phone || '')); }
 
 function prep(p) {
   var r = p.ring || [], n = r.length; if (n && r[0][0] === r[n - 1][0] && r[0][1] === r[n - 1][1]) n--;
@@ -91,7 +97,8 @@ function setPkg(p) {
   $('pkgName').textContent = pkg.name || 'Gói dữ liệu';
   sel = null; hideSheet(); chips(); fit(); header();
 }
-function header() {
+function header() { header0(); if (projs.length > 1) $('pkgSub').textContent = '[' + projName() + '] ' + $('pkgSub').textContent; }
+function header0() {
   var n = pkg ? pkg.parcels.length : 0;
   $('pkgSub').textContent = pkg ? n + ' thửa' + (pkg.created ? ' · gói ' + pkg.created : '') + (pins.length ? ' · ' + pins.length + ' ghim' : '') + (sync && sync.on ? ' · ' + cloudText() : '') : 'Chưa có dữ liệu - mở menu để nạp gói';
 }
@@ -156,7 +163,7 @@ function drawTiles() {
 var rq = 0; function scheduleDraw() { if (!rq) rq = requestAnimationFrame(function () { rq = 0; draw(); }); }
 function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = base === 'none' ? '#1b2128' : '#202a33'; g.fillRect(0, 0, W, H);
-  drawTiles(); $('attr').textContent = base !== 'none' && SRC[base] ? SRC[base].a : '';
+  drawTiles(); drawDxf(); $('attr').textContent = base !== 'none' && SRC[base] ? SRC[base].a : '';
   if (!pkg) { g.fillStyle = '#9aa0b8'; g.font = '16px sans-serif'; g.textAlign = 'center'; g.fillText('Chưa có dữ liệu. Mở menu để nạp gói hoặc xem dữ liệu mẫu.', W / 2, H / 2); return; }
   var vx0 = wx(-20), vx1 = wx(W + 20), vy0 = wy(H + 20), vy1 = wy(-20);
   g.lineJoin = 'round';
@@ -461,8 +468,15 @@ function photoView(x, p) {
   if (l) $('phMap').onclick = function () { closeDlg(); var m = merc(l.lon, l.lat); view.cx = m[0]; view.cy = m[1]; view.s = Math.max(view.s, 3); draw(); };
   $('phDel').onclick = function () { if (confirm('Xóa ảnh này?')) { if (x.uid) { tomb.push({ kind: 'photo', id: x.uid, path: x.path }); kvSet('tomb', tomb); schedulePush(); } photoDel(x.id).then(function () { closeDlg(); loadThumbs(p); }); } };
 }
-function setEdit(p, o) {
-  var e = edits[p.id] || (edits[p.id] = {}); for (var k in o) e[k] = o[k]; e.time = stamp(); e._d = ++dirtySeq;
+var hist = [], FLD = { status: 'Tiến độ', note: 'Ghi chú', owner: 'Chủ hộ', cut: 'DT thu hồi', phone: 'Điện thoại', cccd: 'CCCD', addr: 'Địa chỉ', thua: 'Số thửa' };
+function histAdd(p, o, e) {   // nhật ký: lưu giá trị cũ để hoàn tác
+  var by = (typeof sync !== 'undefined' && sync && sync.email) || 'máy này';
+  for (var k in o) { if (!FLD[k]) continue; var ov = e[k] === undefined ? null : e[k], nv = o[k] === undefined ? null : o[k]; if (ov === nv || (ov === null && nv === '') || (ov === '' && nv === null)) continue;
+    hist.unshift({ t: stamp(), pid: p.id, thua: p.thua || p.id, to: p.to || '', k: k, o: ov, n: nv, by: by }); }
+  if (hist.length > 400) hist.length = 400; kvSet('hist', hist);
+}
+function setEdit(p, o, noLog) {
+  var e = edits[p.id] || (edits[p.id] = {}); if (!noLog) histAdd(p, o, e); for (var k in o) e[k] = o[k]; e.time = stamp(); e._d = ++dirtySeq;
   rekey(p); kvSet('edits', edits); chips(); draw(); schedulePush();
 }
 function showPin(q) {
@@ -985,8 +999,289 @@ function loadPackage(j) {
 $('mDemo').onclick = function () { loadPackage(demo()); };
 $('mClear').onclick = function () {
   if (!confirm('Xóa toàn bộ gói dữ liệu, cập nhật, ghim và ảnh trên máy này?')) return;
-  pkg = null; edits = {}; pins = []; shapes = []; splits = []; tomb = []; sel = null; byId = {}; Promise.all([kvSet('pkg', null), kvSet('edits', {}), kvSet('pins', []), kvSet('shapes', []), kvSet('splits', []), kvSet('tomb', []), photoClear()]).then(function () { $('chips').innerHTML = ''; $('pkgName').textContent = 'GPMB Hiện trường'; hideSheet(); header(); fit(); $('menu').classList.add('hide'); toast('Đã xóa'); });
+  pkg = null; edits = {}; pins = []; shapes = []; splits = []; tomb = []; hist = []; sel = null; byId = {}; Promise.all([kvSet('pkg', null), kvSet('edits', {}), kvSet('pins', []), kvSet('shapes', []), kvSet('splits', []), kvSet('tomb', []), kvSet('hist', []), photoClear()]).then(function () { $('chips').innerHTML = ''; $('pkgName').textContent = 'GPMB Hiện trường'; hideSheet(); header(); fit(); $('menu').classList.add('hide'); toast('Đã xóa'); });
 };
+function hv(k, v) { if (v === null || v === undefined || v === '') return '<i>(trống)</i>'; if (k === 'cut') return f1(+v) + ' m²'; return k === 'status' ? esc(ST[+v] || v) : esc(String(v).length > 60 ? String(v).slice(0, 59) + '…' : v); }
+$('mHist').onclick = function () {
+  $('menu').classList.add('hide');
+  var h = '<h3>Nhật ký thay đổi</h3><p>' + hist.length + ' thay đổi gần nhất trên máy này. Bấm <b>Hoàn tác</b> để trả về giá trị cũ.</p><div style="max-height:55vh;overflow:auto">';
+  if (!hist.length) h += '<p><i>Chưa có thay đổi.</i></p>';
+  hist.slice(0, 60).forEach(function (x, i) {
+    h += '<div style="border-bottom:1px solid #334;padding:6px 0;font-size:13px"><b>Thửa ' + esc(x.thua) + '</b>' + (x.to ? ' (tờ ' + esc(x.to) + ')' : '') + ' · ' + esc(FLD[x.k] || x.k) + '<br><span style="color:#9aa0b8">' + esc(x.t) + ' · ' + esc(x.by || '') + '</span><br>' + hv(x.k, x.o) + ' &rarr; <b>' + hv(x.k, x.n) + '</b> <button data-u="' + i + '" style="float:right;padding:2px 10px">Hoàn tác</button></div>';
+  });
+  dialog(h + '</div><button id="hClose">Đóng</button>'); $('hClose').onclick = closeDlg;
+  Array.prototype.forEach.call($('dBody').querySelectorAll('[data-u]'), function (b) {
+    b.onclick = function () {
+      var x = hist[+b.getAttribute('data-u')], p = byId[x.pid]; if (!p) { toast('Không tìm thấy thửa'); return; }
+      var o = {}; o[x.k] = x.o; setEdit(p, o, true); hist.splice(+b.getAttribute('data-u'), 1); kvSet('hist', hist); toast('Đã hoàn tác'); if (sel === p) showSheet(); $('mHist').onclick();
+    };
+  });
+};
+
+// ---------------------------------------------------------------- nhiều dự án trên máy
+function projName() { var q = projs.filter(function (x) { return x.id === curProj; })[0]; return q ? q.name : ''; }
+function projDialog() {
+  var h = '<h3>Dự án trên máy</h3><p>Mỗi dự án có gói thửa, cập nhật, ghim, hình vẽ, ảnh và bản vẽ nền riêng.</p><div style="max-height:45vh;overflow:auto">';
+  projs.forEach(function (q) {
+    h += '<div style="border-bottom:1px solid #334;padding:8px 0"><b>' + esc(q.name) + '</b>' + (q.id === curProj ? ' <span style="color:#4ade80">(đang mở)</span>' : '') + '<div style="margin-top:5px">' +
+      (q.id === curProj ? '' : '<button data-o="' + q.id + '" style="padding:3px 12px">Mở</button> ') + '<button data-r="' + q.id + '" style="padding:3px 12px">Đổi tên</button> ' + (projs.length > 1 ? '<button data-d="' + q.id + '" class="warn" style="padding:3px 12px">Xóa</button>' : '') + '</div></div>';
+  });
+  dialog(h + '</div><button id="pjNew" class="pri">+ Dự án mới</button><button id="pjNo">Đóng</button>');
+  $('pjNo').onclick = closeDlg;
+  $('pjNew').onclick = function () { var n = prompt('Tên dự án mới:', 'Dự án ' + (projs.length + 1)); if (!n || !n.trim()) return; var id = 'p' + Date.now().toString(36); projs.push({ id: id, name: n.trim() }); curProj = id; projSave(); location.reload(); };
+  Array.prototype.forEach.call($('dBody').querySelectorAll('[data-o]'), function (b) { b.onclick = function () { curProj = b.getAttribute('data-o'); projSave(); location.reload(); }; });
+  Array.prototype.forEach.call($('dBody').querySelectorAll('[data-r]'), function (b) { b.onclick = function () { var q = projs.filter(function (x) { return x.id === b.getAttribute('data-r'); })[0], n = prompt('Tên dự án:', q.name); if (n && n.trim()) { q.name = n.trim(); projSave(); header(); projDialog(); } }; });
+  Array.prototype.forEach.call($('dBody').querySelectorAll('[data-d]'), function (b) {
+    b.onclick = function () {
+      var id = b.getAttribute('data-d'), q = projs.filter(function (x) { return x.id === id; })[0];
+      if (!confirm('Xóa dự án "' + q.name + '" khỏi máy này (gói, cập nhật, ghim, ảnh)? Không hoàn tác được.')) return;
+      projs = projs.filter(function (x) { return x.id !== id; }); kvDelProj(id).then(function () { return photoClear(id); }).then(function () { if (curProj === id) curProj = projs[0].id; projSave(); location.reload(); });
+    };
+  });
+}
+
+// ---------------------------------------------------------------- bản vẽ nền DXF (đọc trực tiếp trên điện thoại)
+var dxf = null;   // { name, layers: { ten: { c, on, L: [{b, p}], T: [{x,y,t,h}] } } } - tọa độ Web-Mercator
+var ACI = { 1: '#ff3b30', 2: '#ffd60a', 3: '#30d158', 4: '#64d2ff', 5: '#0a84ff', 6: '#bf5af2', 7: '#ffffff', 8: '#8e8e93', 9: '#c7c7cc' };
+function aciCol(n) { return ACI[n] || ['#ffffff', '#ff9f0a', '#a3e635', '#2dd4bf', '#f472b6', '#60a5fa'][Math.abs(n | 0) % 6]; }
+function parseDxf(txt) {
+  var ln = txt.split(/\r?\n/), n = ln.length, i = 0, sec = '', ents = [], cur = null, poly = null, lay = null, lcol = {}, wantSec = false;
+  function flush() { if (cur && cur.t !== 'VERTEX') ents.push(cur); cur = null; }
+  while (i + 1 < n) {
+    var c = parseInt(ln[i], 10), v = ln[i + 1]; i += 2; if (isNaN(c)) continue;
+    if (c === 0) {
+      v = v.trim(); flush(); lay = null;
+      if (v === 'SECTION') { wantSec = true; continue; } if (v === 'ENDSEC') { sec = ''; continue; } if (v === 'EOF') break;
+      if (sec === 'TABLES' && v === 'LAYER') { lay = { n: '', c: 7 }; continue; }
+      if (sec !== 'ENTITIES') continue;
+      if (v === 'SEQEND') { if (poly) { ents.push(poly); poly = null; } continue; }
+      if (v === 'VERTEX') { cur = { t: 'VERTEX', x: [], y: [] }; continue; }
+      cur = { t: v, l: '0', x: [], y: [], f: 0 }; if (v === 'POLYLINE') { poly = cur; cur = null; }
+      continue;
+    }
+    if (wantSec && c === 2) { sec = v.trim(); wantSec = false; continue; }
+    if (lay) { if (c === 2) lay.n = v.trim(); else if (c === 62) lay.c = Math.abs(parseInt(v, 10)) || 7; if (lay.n) lcol[lay.n] = lay.c; continue; }
+    if (!cur) { if (poly && c === 70) poly.f = parseInt(v, 10) || 0; else if (poly && c === 8) poly.l = v.trim(); continue; }
+    if (cur.t === 'VERTEX') { if (c === 10) poly.x.push(parseFloat(v)); else if (c === 20) poly.y.push(parseFloat(v)); continue; }
+    if (c === 8) cur.l = v.trim(); else if (c === 10) cur.x.push(parseFloat(v)); else if (c === 20) cur.y.push(parseFloat(v)); else if (c === 11) cur.x1 = parseFloat(v); else if (c === 21) cur.y1 = parseFloat(v);
+    else if (c === 70) cur.f = parseInt(v, 10) || 0; else if (c === 40) cur.h = parseFloat(v); else if (c === 1 || c === 3) cur.s = (c === 3 ? (cur.s || '') : '') + v; else if (c === 50) cur.a0 = parseFloat(v); else if (c === 51) cur.a1 = parseFloat(v);
+  }
+  flush(); if (poly) ents.push(poly); return { ents: ents, lcol: lcol };
+}
+function dxfText(s) { return String(s || '').replace(/\\P/g, ' ').replace(/\{?\\[A-Za-z][^;]*;/g, '').replace(/[{}]/g, '').replace(/%%[cC]/g, 'Ø').replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±').trim(); }
+// VN-2000 -> WGS84 bằng lặp Newton (dùng chính hàm thuận VN.fromWgs đã kiểm chứng)
+function vnToWgs(N, E, cm, ref) {
+  var lat = ref.lat, lon = ref.lon, J = ref.J;
+  for (var it = 0; it < 8; it++) {
+    var f = VN.fromWgs(lat, lon, cm), dn = N - f.x, de = E - f.y; if (Math.abs(dn) < 0.002 && Math.abs(de) < 0.002) break;
+    lat += J[0] * dn + J[1] * de; lon += J[2] * dn + J[3] * de;
+  }
+  return [lon, lat];
+}
+function vnRef(N, E, cm) {   // điểm xuất phát và ma trận ngược (đạo hàm số)
+  var lat = N / 110574, lon = cm + (E - 500000) / (111320 * Math.cos(lat * D2R)), h = 1e-5, f0 = VN.fromWgs(lat, lon, cm), fa = VN.fromWgs(lat + h, lon, cm), fo = VN.fromWgs(lat, lon + h, cm);
+  var a = (fa.x - f0.x) / h, b = (fo.x - f0.x) / h, c = (fa.y - f0.y) / h, d = (fo.y - f0.y) / h, det = a * d - b * c;
+  return { lat: lat, lon: lon, J: [d / det, -b / det, -c / det, a / det] };
+}
+function buildDxf(name, txt, cm) { return buildFromEnts(name, parseDxf(txt), cm); }
+function buildFromEnts(name, P, cm) {
+  var E = P.ents, xs = [], ys = [];
+  E.forEach(function (e) { for (var k = 0; k < e.x.length && xs.length < 4000; k++) { xs.push(e.x[k]); ys.push(e.y[k]); } });
+  if (!xs.length) throw new Error('Không thấy đối tượng nào (file DXF dạng nhị phân hoặc rỗng?)');
+  var mx = xs.reduce(function (a, b) { return a + b; }, 0) / xs.length, my = ys.reduce(function (a, b) { return a + b; }, 0) / ys.length, mode, ref = null;
+  if (mx > 90 && mx < 120 && my > 5 && my < 25) mode = 'wgs';
+  else { mode = (my > 1e6 && mx < 1e6) ? 'en' : (mx > 1e6 && my < 1e6) ? 'ne' : ''; if (!mode) throw new Error('Không nhận ra hệ tọa độ (cần VN-2000 hoặc kinh/vĩ độ)'); if (!cm) { var er = new Error('Cần kinh tuyến trục VN-2000'); er.needCm = true; throw er; } }
+  if (mode !== 'wgs') ref = vnRef(mode === 'en' ? my : mx, mode === 'en' ? mx : my, cm);
+  var cv = function (x, y) { var ll = mode === 'wgs' ? [x, y] : (mode === 'en' ? vnToWgs(y, x, cm, ref) : vnToWgs(x, y, cm, ref)); return merc(ll[0], ll[1]); };
+  var layers = {}, ent = 0;
+  var get = function (l) { return layers[l] || (layers[l] = { c: aciCol(P.lcol[l] || 7), on: true, L: [], T: [] }); };
+  var addL = function (l, pts) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } get(l).L.push({ b: b, p: pts }); ent++; };
+  E.forEach(function (e) {
+    var t = e.t, l = e.l || '0', k, q, a;
+    if (t === 'LINE' && e.x.length && e.x1 !== undefined) { var A = cv(e.x[0], e.y[0]), B = cv(e.x1, e.y1); addL(l, [A[0], A[1], B[0], B[1]]); }
+    else if (t === 'LWPOLYLINE' || t === 'POLYLINE') { var pts = []; for (k = 0; k < e.x.length; k++) { q = cv(e.x[k], e.y[k]); pts.push(q[0], q[1]); } if ((e.f & 1) && pts.length > 2) pts.push(pts[0], pts[1]); addL(l, pts); }
+    else if (t === 'CIRCLE' && e.x.length && e.h > 0) { var cp = []; for (k = 0; k <= 24; k++) { a = k / 24 * 2 * Math.PI; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); cp.push(q[0], q[1]); } addL(l, cp); }
+    else if (t === 'ARC' && e.x.length && e.h > 0) { var a0 = (e.a0 || 0) * D2R, a1 = (e.a1 || 0) * D2R; if (a1 <= a0) a1 += 2 * Math.PI; var ap = [], m = Math.max(6, Math.ceil((a1 - a0) / (Math.PI / 12))); for (k = 0; k <= m; k++) { a = a0 + (a1 - a0) * k / m; q = cv(e.x[0] + e.h * Math.cos(a), e.y[0] + e.h * Math.sin(a)); ap.push(q[0], q[1]); } addL(l, ap); }
+    else if ((t === 'TEXT' || t === 'MTEXT') && e.x.length && e.s) { q = cv(e.x[0], e.y[0]); var tx = dxfText(e.s); if (tx) { get(l).T.push({ x: q[0], y: q[1], t: tx.slice(0, 40), h: e.h || 1 }); ent++; } }
+  });
+  return { name: name, mode: mode, n: ent, layers: layers };
+}
+
+// ---------------------------------------------------------------- đọc DWG / DGN (V7, V8) / DXF nhị phân ngay trong trình duyệt bằng cadkit-wasm
+// cadkit: bộ đọc CAD thuần Rust (giấy phép MIT hoặc Apache-2.0), chạy bằng WebAssembly, file không rời khỏi máy.
+// Thư viện được tải từ jsDelivr ở lần dùng đầu rồi lưu đệm (sw.js) để dùng lại khi mất mạng.
+var CADKIT = ['0.5.8', '0.5.4'], cadLib = null;
+function loadCadkit() {
+  if (cadLib) return cadLib;
+  var tryVer = function (i) {
+    var base = 'https://cdn.jsdelivr.net/npm/cadkit-wasm@' + CADKIT[i] + '/web/';
+    return import(base + 'cadkit_wasm.js').then(function (m) { return Promise.resolve(m.default({ module_or_path: base + 'cadkit_wasm_bg.wasm' })).then(function () { if (typeof m.read !== 'function') throw new Error('thư viện thiếu hàm read'); return m; }); })
+      .catch(function (e) { if (i + 1 < CADKIT.length) return tryVer(i + 1); throw e; });
+  };
+  cadLib = tryVer(0).catch(function (e) { cadLib = null; throw e; });
+  return cadLib;
+}
+function cadToDxfText(buf) {   // bất kỳ định dạng cadkit đọc được -> văn bản DXF ASCII để dùng chung bộ dựng
+  return loadCadkit().then(function (m) {
+    var doc = m.read(new Uint8Array(buf));
+    try { try { if (typeof doc.explodeInserts === 'function') doc.explodeInserts(); } catch (e) { } var t = doc.toDxf(); return typeof t === 'string' ? t : (t && t.text) || String(t); }
+    finally { try { doc.free(); } catch (e) { } }
+  });
+}
+function dxfBounds(d) { var b = [1e18, 1e18, -1e18, -1e18]; Object.keys(d.layers).forEach(function (k) { d.layers[k].L.forEach(function (o) { b[0] = Math.min(b[0], o.b[0]); b[1] = Math.min(b[1], o.b[1]); b[2] = Math.max(b[2], o.b[2]); b[3] = Math.max(b[3], o.b[3]); }); }); return b; }
+function drawDxf() {
+  if (!dxf) return; var vx0 = wx(-10), vx1 = wx(W + 10), vy0 = wy(H + 10), vy1 = wy(-10), nt = 0;
+  g.lineWidth = 1; g.lineJoin = 'round';
+  Object.keys(dxf.layers).forEach(function (k) {
+    var ly = dxf.layers[k]; if (!ly.on) return; g.strokeStyle = ly.c; g.globalAlpha = 0.9;
+    ly.L.forEach(function (o) {
+      if (o.b[2] < vx0 || o.b[0] > vx1 || o.b[3] < vy0 || o.b[1] > vy1) return;
+      if ((o.b[2] - o.b[0]) * view.s < 1.5 && (o.b[3] - o.b[1]) * view.s < 1.5) return;
+      g.beginPath(); for (var i = 0; i < o.p.length; i += 2) { var px = X(o.p[i]), py = Y(o.p[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.stroke();
+    });
+    g.globalAlpha = 1;
+    if (view.s > 1.2) { g.fillStyle = ly.c; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; ly.T.forEach(function (o) { if (o.x < vx0 || o.x > vx1 || o.y < vy0 || o.y > vy1 || nt > 250) return; nt++; var fs = Math.max(9, Math.min(16, o.h * view.s)); g.font = fs + 'px sans-serif'; g.fillText(o.t, X(o.x), Y(o.y)); }); }
+  });
+}
+function dxfOpen(f) {
+  var ext = (f.name.split('.').pop() || '').toLowerCase(), cad = ext === 'dwg' || ext === 'dgn';
+  if (f.size > 120 * 1048576) { toast('File quá lớn (trên 120 MB)'); return; }
+  toast(cad ? 'Đang đọc ' + ext.toUpperCase() + ' (lần đầu cần mạng để tải bộ đọc)…' : 'Đang đọc bản vẽ…'); var rd = new FileReader();
+  var fin = function (d) { dxf = d; kvSet('dxf', dxf); var b = dxfBounds(dxf); if (b[0] < 1e17) zoomBox(b[0], b[1], b[2], b[3], 0.9, true); draw(); toast('Đã nạp ' + dxf.n + ' đối tượng, ' + Object.keys(dxf.layers).length + ' layer'); dxfDialog(); };
+  var build = function (P) {
+    try { fin(buildFromEnts(f.name, P, cmNow())); }
+    catch (e) { if (!e.needCm) { toast(e.message); return; } getCm().then(function (cm) { try { fin(buildFromEnts(f.name, P, cm)); } catch (e2) { toast(e2.message); } }); }
+  };
+  var fail = function (e) {
+    dialog('<h3>Chưa mở được ' + esc(ext.toUpperCase()) + ' trên điện thoại</h3><p>' + esc((e && e.message) || String(e)) + '</p><p>Bộ đọc cần mạng ở lần đầu (tải từ jsDelivr). Nếu vẫn lỗi, hãy dùng GPMB trên máy tính: khi xuất gói iPhone chọn xuất kèm bản vẽ nền DXF, rồi mở file .dxf ở đây.</p><button id="xOk" class="pri">Đóng</button>'); $('xOk').onclick = closeDlg;
+  };
+  if (cad) { rd.onload = function () { cadToDxfText(rd.result).then(function (t) { build(parseDxf(t)); }).catch(fail); }; rd.onerror = function () { toast('Không đọc được file'); }; rd.readAsArrayBuffer(f); return; }
+  rd.onload = function () {
+    var txt = String(rd.result);
+    if (/^AutoCAD Binary DXF/.test(txt)) { var rb = new FileReader(); rb.onload = function () { cadToDxfText(rb.result).then(function (t) { build(parseDxf(t)); }).catch(fail); }; rb.readAsArrayBuffer(f); return; }
+    setTimeout(function () { try { build(parseDxf(txt)); } catch (e) { toast(e.message); } }, 30);
+  };
+  rd.onerror = function () { toast('Không đọc được file'); }; rd.readAsText(f);
+}
+function dxfDialog() {
+  if (!dxf) { dialog('<h3>Bản vẽ nền (DXF)</h3><p>Mở file <b>.dxf</b>, <b>.dwg</b> hoặc <b>.dgn</b> (tọa độ VN-2000 hoặc kinh/vĩ độ) để xem ranh, số thửa, đường… ngay trên bản đồ. DWG/DGN cần mạng ở lần đầu để tải bộ đọc.</p><button id="xOpen" class="pri">Chọn file bản vẽ…</button><button id="xNo">Đóng</button>'); $('xNo').onclick = closeDlg; $('xOpen').onclick = function () { $('fDxf').click(); }; return; }
+  var h = '<h3>Bản vẽ nền: ' + esc(dxf.name) + '</h3><p>' + dxf.n + ' đối tượng. Chọn layer cần hiện:</p><div style="max-height:45vh;overflow:auto">';
+  Object.keys(dxf.layers).sort().forEach(function (k) { var ly = dxf.layers[k]; h += '<label style="display:block;padding:5px 0"><input type="checkbox" data-l="' + esc(k) + '"' + (ly.on ? ' checked' : '') + '> <span style="display:inline-block;width:12px;height:12px;background:' + ly.c + ';border:1px solid #888"></span> ' + esc(k) + ' <small style="color:#9aa0b8">(' + ly.L.length + ' nét' + (ly.T.length ? ', ' + ly.T.length + ' chữ' : '') + ')</small></label>'; });
+  dialog(h + '</div><button id="xOpen">Mở file khác…</button><button id="xZoom">Phóng tới bản vẽ</button><button id="xDel" class="warn">Gỡ bản vẽ nền</button><button id="xNo" class="pri">Đóng</button>');
+  $('xNo').onclick = closeDlg; $('xOpen').onclick = function () { $('fDxf').click(); };
+  $('xZoom').onclick = function () { var b = dxfBounds(dxf); if (b[0] < 1e17) zoomBox(b[0], b[1], b[2], b[3], 0.9, true); closeDlg(); };
+  $('xDel').onclick = function () { if (confirm('Gỡ bản vẽ nền khỏi dự án này?')) { dxf = null; kvSet('dxf', null); draw(); closeDlg(); } };
+  Array.prototype.forEach.call($('dBody').querySelectorAll('[data-l]'), function (c) { c.onchange = function () { dxf.layers[c.getAttribute('data-l')].on = c.checked; kvSet('dxf', dxf); draw(); }; });
+}
+$('fDxf').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (f) dxfOpen(f); };
+$('mDxf').onclick = function () { $('menu').classList.add('hide'); dxfDialog(); };
+$('mProj').onclick = function () { $('menu').classList.add('hide'); projDialog(); };
+
+
+// ---------------------------------------------------------------- tính diện tích thu hồi từ bản vẽ trên điện thoại
+// Vùng thu hồi = các polyline kín trong layer đã chọn của bản vẽ nền (DXF/DWG/DGN) và/hoặc vùng vẽ tay. Diện tích = phần giao với từng thửa.
+function planar(ll, cm) {   // (kinh, vĩ) -> mét phẳng: VN-2000 nếu có kinh tuyến trục, ngược lại xấp xỉ tại chỗ
+  if (cm) return vnPts(ll, cm);
+  var la0 = ll[0][1] * D2R, k = Math.cos(la0) * 111320; return ll.map(function (c) { return [(c[0] - ll[0][0]) * k, (c[1] - ll[0][1]) * 110574]; });
+}
+function sArea(q) { var a = 0; for (var i = 0; i < q.length; i++) { var j = (i + 1) % q.length; a += q[i][0] * q[j][1] - q[j][0] * q[i][1]; } return a / 2; }
+function earClip(P) {   // chia đa giác (ngược chiều kim đồng hồ) thành tam giác
+  var idx = P.map(function (_, i) { return i; }), out = [], guard = 0;
+  var cp = function (A, B, C) { return (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); };
+  var cr = function (a, b, c) { return cp(P[a], P[b], P[c]); };
+  var inT = function (p, a, b, c) { var d1 = cp(P[a], P[b], p), d2 = cp(P[b], P[c], p), d3 = cp(P[c], P[a], p); return d1 >= -1e-12 && d2 >= -1e-12 && d3 >= -1e-12; };
+  while (idx.length > 3 && guard++ < 20000) {
+    var cut = false;
+    for (var i = 0; i < idx.length; i++) {
+      var a = idx[(i + idx.length - 1) % idx.length], b = idx[i], c = idx[(i + 1) % idx.length];
+      if (cr(a, b, c) <= 1e-12) continue; var ok = true;
+      for (var j = 0; j < idx.length; j++) { var v = idx[j]; if (v === a || v === b || v === c) continue; if (inT(P[v], a, b, c)) { ok = false; break; } }
+      if (ok) { out.push([P[a], P[b], P[c]]); idx.splice(i, 1); cut = true; break; }
+    }
+    if (!cut) { idx.splice(0, 1); }   // đa giác suy biến: bỏ bớt điểm để thoát
+  }
+  if (idx.length === 3) out.push([P[idx[0]], P[idx[1]], P[idx[2]]]);
+  return out;
+}
+function clipConvex(subj, tri) {   // Sutherland–Hodgman: cắt đa giác bất kỳ bằng tam giác (lồi, ngược chiều kim đồng hồ)
+  var out = subj;
+  for (var e = 0; e < 3 && out.length; e++) {
+    var A = tri[e], B = tri[(e + 1) % 3], inp = out; out = [];
+    var side = function (p) { return (B[0] - A[0]) * (p[1] - A[1]) - (B[1] - A[1]) * (p[0] - A[0]); };
+    for (var i = 0; i < inp.length; i++) {
+      var P = inp[i], Q = inp[(i + 1) % inp.length], sp = side(P), sq = side(Q);
+      if (sp >= 0) { out.push(P); if (sq < 0) out.push(isect(P, Q, sp, sq)); } else if (sq >= 0) out.push(isect(P, Q, sp, sq));
+    }
+  }
+  return out;
+}
+function isect(P, Q, sp, sq) { var t = sp / (sp - sq); return [P[0] + (Q[0] - P[0]) * t, P[1] + (Q[1] - P[1]) * t]; }
+function interArea(subj, clip) {   // diện tích phần giao của hai đa giác đơn (vùng thu hồi có thể lõm)
+  if (subj.length < 3 || clip.length < 3) return 0;
+  if (sArea(subj) < 0) subj = subj.slice().reverse(); if (sArea(clip) < 0) clip = clip.slice().reverse();
+  var tris = earClip(clip), t = 0; tris.forEach(function (tr) { var r = clipConvex(subj, tr); if (r.length > 2) t += Math.abs(sArea(r)); }); return t;
+}
+function cutRegions(layerNames, useShapes) {   // trả về [{name, ll:[[lon,lat]...]}]
+  var R = [];
+  if (dxf) layerNames.forEach(function (k) {
+    var ly = dxf.layers[k]; if (!ly) return;
+    ly.L.forEach(function (o) {
+      var n = o.p.length / 2; if (n < 4) return; if (Math.hypot(o.p[0] - o.p[o.p.length - 2], o.p[1] - o.p[o.p.length - 1]) > 0.05) return;   // chỉ lấy polyline kín
+      var ll = []; for (var i = 0; i < n - 1; i++) ll.push(unmerc(o.p[2 * i], o.p[2 * i + 1])); R.push({ name: k, ll: ll, b: o.b });
+    });
+  });
+  if (useShapes) shapes.forEach(function (sh) { if (sh.kind === 'poly' && sh.pts.length > 2) { var m = sh.pts.map(function (c) { return merc(c[0], c[1]); }), b = [1e18, 1e18, -1e18, -1e18]; m.forEach(function (q) { b[0] = Math.min(b[0], q[0]); b[2] = Math.max(b[2], q[0]); b[1] = Math.min(b[1], q[1]); b[3] = Math.max(b[3], q[1]); }); R.push({ name: 'Vẽ tay' + (sh.label ? ': ' + sh.label : ''), ll: sh.pts.slice(), b: b }); } });
+  return R;
+}
+var cutRes = null;
+function cutCompute(layerNames, useShapes, scaleLabel) {
+  var cm = cmNow(), regs = cutRegions(layerNames, useShapes), rows = [];
+  if (!regs.length) return { err: 'Chưa có vùng thu hồi (cần polyline kín trong layer đã chọn hoặc vùng vẽ tay).' };
+  // đưa các vùng về mét phẳng cùng hệ với thửa
+  var org = regs[0].ll[0]; regs.forEach(function (r) { r.q = planar([org].concat(r.ll), cm).slice(1); if (!cm) { var k = Math.cos(org[1] * D2R) * 111320; r.q = r.ll.map(function (c) { return [(c[0] - org[0]) * k, (c[1] - org[1]) * 110574]; }); } });
+  (pkg.parcels || []).forEach(function (p) {
+    var hit = regs.filter(function (r) { return !(r.b[2] < p.bb[0] || r.b[0] > p.bb[2] || r.b[3] < p.bb[1] || r.b[1] > p.bb[3]); }); if (!hit.length) return;
+    var rl = ringLL(p); if (rl.length < 3) return;
+    var pq = cm ? vnPts(rl, cm) : (function () { var k = Math.cos(org[1] * D2R) * 111320; return rl.map(function (c) { return [(c[0] - org[0]) * k, (c[1] - org[1]) * 110574]; }); })();
+    var geo = Math.abs(sArea(pq)), c = 0; hit.forEach(function (r) { c += interArea(pq, r.q); }); c = Math.min(c, geo);
+    if (c < 0.05) return;
+    var adj = scaleLabel && p.dtNhan > 0 && geo > 0 ? Math.min(p.dtNhan, c * p.dtNhan / geo) : c;
+    rows.push({ p: p, geo: geo, cut: c, adj: Math.round(adj * 10) / 10 });
+  });
+  rows.sort(function (a, b) { return b.cut - a.cut; });
+  return { rows: rows, nreg: regs.length };
+}
+function cutDialog() {
+  if (!pkg) { toast('Hãy nạp gói thửa trước'); return; }
+  var layers = []; if (dxf) Object.keys(dxf.layers).sort().forEach(function (k) { var n = 0; dxf.layers[k].L.forEach(function (o) { if (o.p.length >= 8 && Math.hypot(o.p[0] - o.p[o.p.length - 2], o.p[1] - o.p[o.p.length - 1]) < 0.05) n++; }); if (n) layers.push([k, n]); });
+  var nsh = shapes.filter(function (x) { return x.kind === 'poly'; }).length;
+  var h = '<h3>Tính diện tích thu hồi từ bản vẽ</h3><p>Chọn vùng thu hồi (ranh dự án / ranh giải phóng mặt bằng là <b>polyline kín</b>). App cắt vùng này với từng thửa và tính phần giao.</p>';
+  if (!layers.length && !nsh) h += '<p style="color:#fbbf24">Chưa có vùng nào: hãy mở bản vẽ nền (DXF/DWG/DGN) có polyline kín, hoặc vẽ vùng bằng công cụ vẽ.</p>';
+  layers.forEach(function (l) { h += '<label style="display:block;padding:4px 0"><input type="checkbox" data-cl="' + esc(l[0]) + '"> Layer <b>' + esc(l[0]) + '</b> <small>(' + l[1] + ' vùng kín)</small></label>'; });
+  if (nsh) h += '<label style="display:block;padding:4px 0"><input type="checkbox" id="cutSh"> Vùng vẽ tay <small>(' + nsh + ' vùng)</small></label>';
+  h += '<label style="display:block;padding:6px 0"><input type="checkbox" id="cutLb" checked> Quy theo diện tích nhãn (hồ sơ) <small>– nhân tỷ lệ DT nhãn / DT ranh của thửa</small></label><div id="cutOut"></div>';
+  dialog(h + '<button id="cutGo" class="pri">Tính</button><button id="cutNo">Đóng</button>');
+  $('cutNo').onclick = closeDlg;
+  $('cutGo').onclick = function () {
+    var names = Array.prototype.map.call($('dBody').querySelectorAll('[data-cl]:checked'), function (c) { return c.getAttribute('data-cl'); });
+    var r = cutCompute(names, $('cutSh') && $('cutSh').checked, $('cutLb').checked); if (r.err) { $('cutOut').innerHTML = '<p style="color:#fbbf24">' + esc(r.err) + '</p>'; return; }
+    cutRes = r; var T = 0, TG = 0; r.rows.forEach(function (x) { T += x.adj; TG += x.cut; });
+    var o = '<p><b>' + r.rows.length + ' thửa</b> giao với ' + r.nreg + ' vùng · Tổng thu hồi <b>' + f1(T) + ' m²</b>' + ($('cutLb').checked ? ' <small>(theo ranh: ' + f1(TG) + ' m²)</small>' : '') + '</p><div style="max-height:34vh;overflow:auto"><table style="width:100%;font-size:12px"><tr><th>Thửa</th><th>DT ranh</th><th>Thu hồi</th><th>Đang có</th></tr>';
+    r.rows.slice(0, 150).forEach(function (x) { var d = Math.abs(x.adj - (x.p.dtThuHoi || 0)) > 1; o += '<tr><td>' + esc((x.p.to ? x.p.to + '/' : '') + x.p.thua) + '</td><td>' + f1(x.geo) + '</td><td><b>' + f1(x.adj) + '</b></td><td' + (d ? ' style="color:#fbbf24"' : '') + '>' + f1(x.p.dtThuHoi || 0) + '</td></tr>'; });
+    o += '</table></div>' + (r.rows.length > 150 ? '<small>Hiện 150 thửa đầu; xuất CSV để xem đủ.</small>' : '') + '<button id="cutApply" class="pri">Áp dụng vào ' + r.rows.length + ' thửa</button><button id="cutCsv">Xuất CSV</button>';
+    $('cutOut').innerHTML = o;
+    $('cutApply').onclick = function () {
+      if (!confirm('Ghi diện tích thu hồi mới cho ' + r.rows.length + ' thửa? (có thể hoàn tác từng thửa ở Nhật ký)')) return;
+      r.rows.forEach(function (x) { setEdit(x.p, { cut: x.adj, cutSrc: 'bản vẽ trên điện thoại' }); rekey(x.p); }); kvSet('edits', edits); schedulePush(); toast('Đã áp dụng ' + r.rows.length + ' thửa'); draw(); closeDlg();
+    };
+    $('cutCsv').onclick = function () {
+      var c = '\ufeffTờ,Thửa,Chủ,DT nhãn,DT ranh,Thu hồi (bản vẽ),Thu hồi (đang có)\r\n'; r.rows.forEach(function (x) { c += [x.p.to, x.p.thua, '"' + String(ownerOf(x.p) || '').replace(/"/g, '""') + '"', x.p.dtNhan, f1(x.geo).replace(',', '.'), String(x.adj), x.p.dtThuHoi || 0].join(',') + '\r\n'; });
+      saveBlob(new Blob([c], { type: 'text/csv' }), 'thu_hoi_tu_ban_ve.csv');
+    };
+  };
+}
+$('mCut').onclick = function () { $('menu').classList.add('hide'); cutDialog(); };
+
 $('mPins').onclick = function () {
   $('menu').classList.add('hide');
   var h = '<h3>Điểm vướng mắc (' + pins.length + ')</h3>';
@@ -1024,6 +1319,7 @@ function pendingN() {
 }
 function cloudText() {
   if (!sync || !sync.on) return '';
+  if ((sync.local || 'default') !== curProj) return '☁ đồng bộ gắn với dự án khác';
   var p = pendingN(), t = syncSt.busy ? 'đang đồng bộ…' : syncSt.err ? 'lỗi đồng bộ' : (!navigator.onLine ? 'ngoại tuyến' : syncSt.last ? 'đã đồng bộ ' + syncSt.last : 'chưa đồng bộ');
   return '☁ ' + t + (p ? ' · chờ gửi ' + p : '');
 }
@@ -1055,7 +1351,7 @@ function fetchPhotoData(x) {
   if (!x.path) return Promise.reject(new Error('ảnh không có đường dẫn'));
   return req('/storage/v1/object/authenticated/photos/' + x.path, { json: false }).then(chk).then(function (r) { return r.blob(); }).then(blobToData).then(function (d) { x.data = d; return photoPut(x).then(function () { return x; }); });
 }
-function schedulePush() { if (!sync || !sync.on) { header(); return; } clearTimeout(pushT); pushT = setTimeout(function () { syncNow(); }, 1500); header(); }
+function schedulePush() { if (!sync || !sync.on || (sync.local || 'default') !== curProj) { header(); return; } clearTimeout(pushT); pushT = setTimeout(function () { syncNow(); }, 1500); header(); }
 
 function pushAll() {
   var P = sync.project, rows = [], done = [];
@@ -1128,11 +1424,18 @@ function pullAll() {
   });
 }
 function two(n) { return (n < 10 ? '0' : '') + n; }
+function roleCheck() {   // vai trò của tài khoản trong dự án: view (chỉ xem) | edit | admin; lỗi mạng thì giữ vai trò đã biết
+  if (sync.roleAt && Date.now() - sync.roleAt < 300000) return Promise.resolve();
+  return req('/rest/v1/members?select=role&project=eq.' + encodeURIComponent(sync.project)).then(chk).then(function (r) { return r.json(); }).then(function (a) {
+    sync.role = (a && a[0] && a[0].role) || 'edit'; sync.roleAt = Date.now(); sset();
+  }).catch(function () { });
+}
+function roleName(r) { return r === 'view' ? 'chỉ xem' : r === 'admin' ? 'quản trị' : 'được sửa'; }
 function syncNow(manual) {
-  if (!sync || !sync.on || syncSt.busy) return Promise.resolve();
+  if (!sync || !sync.on || syncSt.busy || (sync.local || 'default') !== curProj) return Promise.resolve();
   if (!navigator.onLine) { header(); if (manual) toast('Đang ngoại tuyến'); return Promise.resolve(); }
   syncSt.busy = true; header();
-  return pushAll().then(pullAll).then(function (n) { var d = new Date(); syncSt.last = two(d.getHours()) + ':' + two(d.getMinutes()); syncSt.err = ''; if (manual) toast('Đã đồng bộ' + (n ? ' · ' + n + ' thay đổi từ máy khác' : '')); })
+  return roleCheck().then(function () { if (sync.role === 'view') return 0; return pushAll(); }).then(pullAll).then(function (n) { var d = new Date(); syncSt.last = two(d.getHours()) + ':' + two(d.getMinutes()); syncSt.err = ''; if (manual) toast('Đã đồng bộ' + (n ? ' · ' + n + ' thay đổi từ máy khác' : '')); })
     .catch(function (e) { syncSt.err = e.message; if (manual) toast('Lỗi đồng bộ: ' + e.message); })
     .then(function () { syncSt.busy = false; header(); });
 }
@@ -1148,7 +1451,7 @@ function syncDialog(pre) {
   var on = sync && sync.on, v = pre || sync || {};
   var h = '<h3>Đồng bộ trực tuyến</h3>';
   if (on) {
-    h += '<p>Dự án: <b>' + esc(sync.project) + '</b> · tài khoản ' + esc(sync.email || '') + '<br>' + esc(cloudText()) + (syncSt.err ? '<br>Lỗi: ' + esc(syncSt.err) : '') + '</p>';
+    h += '<p>Dự án: <b>' + esc(sync.project) + '</b> · tài khoản ' + esc(sync.email || '') + (sync.role ? ' (' + roleName(sync.role) + ')' : '') + (sync.role === 'view' ? '<br><b style="color:#fbbf24">Tài khoản chỉ xem: thay đổi trên máy này sẽ không được gửi lên nhóm.</b>' : '') + '<br>' + esc(cloudText()) + (syncSt.err ? '<br>Lỗi: ' + esc(syncSt.err) : '') + '</p>';
     h += '<button id="yNow" class="pri">Đồng bộ ngay</button><button id="yUp">Đưa gói đang mở lên nhóm</button><button id="yDown">Nạp gói từ nhóm</button><button id="yOff" class="warn">Tắt đồng bộ và đăng xuất</button><button id="yNo">Đóng</button>';
   } else {
     var st = 'padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px;width:100%';
@@ -1176,7 +1479,7 @@ function syncDialog(pre) {
     $('yOn').onclick = function () {
       var u = $('yu').value.trim().replace(/\/+$/, ''), k = $('yk').value.trim(), p = safeProj($('yp').value), em = $('ye').value.trim(), pw = $('yw').value;
       if (!(/^https:\/\//.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)/.test(u)) || !k || !p || !em || !pw) { toast('Điền đủ 5 mục (địa chỉ phải bắt đầu bằng https://)'); return; }
-      var old = sync; sync = { url: u, key: k, project: p, email: em, on: false, since: (old && old.project === p && old.url === u) ? old.since : '' };
+      var old = sync; sync = { url: u, key: k, project: p, email: em, on: false, local: curProj, since: (old && old.project === p && old.url === u) ? old.since : '' };
       toast('Đang đăng nhập…');
       authReq('password', { email: em, password: pw }).then(function () { sync.on = true; sset(); closeDlg(); header(); toast('Đã bật đồng bộ'); return syncNow(true); })
         .catch(function (e) { sync = old; toast('Đăng nhập lỗi: ' + e.message); });
@@ -1202,8 +1505,8 @@ function demo() {
 // ---------------------------------------------------------------- khởi động
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 resize();
-Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits')]).then(function (r) {
-  edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
+Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf')]).then(function (r) {
+  hist = r[6] || []; dxf = r[7] || null; edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
 syncBoot();

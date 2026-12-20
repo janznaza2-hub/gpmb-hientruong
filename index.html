@@ -53,10 +53,14 @@
 <div id="menu" class="hide">
   <div class="mbox">
     <h3>GPMB Hiện trường</h3>
+    <button id="mProj">Dự án trên máy (nhiều dự án)…</button>
+    <button id="mCut">Tính diện tích thu hồi từ bản vẽ…</button>
+    <button id="mDxf">Bản vẽ nền: mở DXF / DWG / DGN…</button>
     <button id="mLoad">Nạp gói dữ liệu từ máy tính…</button>
     <button id="mUrl">Nạp gói từ đường dẫn (link)…</button>
     <button id="mSync">Đồng bộ trực tuyến (nhiều người)…</button>
     <button id="mSend" class="pri">Gửi kết quả về máy tính (file)</button>
+    <button id="mHist">Nhật ký thay đổi / hoàn tác</button>
     <button id="mPins">Danh sách điểm vướng mắc</button>
     <button id="mDemo">Dữ liệu mẫu để thử</button>
     <button id="mClear" class="warn">Xóa toàn bộ dữ liệu trên máy</button>
@@ -68,6 +72,7 @@
 
 <div id="dlg" class="hide"><div class="mbox" id="dBody"></div></div>
 <div id="toast"></div>
+<input id="fDxf" type="file" accept=".dxf,.dwg,.dgn,application/acad,application/dxf,image/vnd.dwg,*/*" hidden>
 <input id="fGallery" type="file" accept="image/*" multiple hidden>
 <input id="fPhoto" type="file" accept="image/*" capture="environment" hidden>
 <script src="app.js"></script>
