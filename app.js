@@ -1065,14 +1065,14 @@ function aciRgb(n) {
 }
 function aciCol(n) { return ACI[n] || (n >= 10 && n <= 255 ? aciRgb(n) : null) || ['#ffffff', '#ff9f0a', '#a3e635', '#2dd4bf', '#f472b6', '#60a5fa'][Math.abs(n | 0) % 6]; }
 function parseDxf(txt) {
-  var ln = txt.split(/\r?\n/), n = ln.length, i = 0, sec = '', ents = [], cur = null, poly = null, lay = null, lcol = {}, wantSec = false;
+  var ln = txt.split(/\r?\n/), n = ln.length, i = 0, sec = '', ents = [], cur = null, poly = null, lay = null, lcol = {}, llt = {}, wantSec = false;
   function flush() { if (cur && cur.t !== 'VERTEX') ents.push(cur); cur = null; }
   while (i + 1 < n) {
     var c = parseInt(ln[i], 10), v = ln[i + 1]; i += 2; if (isNaN(c)) continue;
     if (c === 0) {
       v = v.trim(); flush(); lay = null;
       if (v === 'SECTION') { wantSec = true; continue; } if (v === 'ENDSEC') { sec = ''; continue; } if (v === 'EOF') break;
-      if (sec === 'TABLES' && v === 'LAYER') { lay = { n: '', c: 7 }; continue; }
+      if (sec === 'TABLES' && v === 'LAYER') { lay = { n: '', c: 7, lt: '' }; continue; }
       if (sec !== 'ENTITIES') continue;
       if (v === 'SEQEND') { if (poly) { ents.push(poly); poly = null; } continue; }
       if (v === 'VERTEX') { cur = { t: 'VERTEX', x: [], y: [] }; continue; }
@@ -1080,13 +1080,13 @@ function parseDxf(txt) {
       continue;
     }
     if (wantSec && c === 2) { sec = v.trim(); wantSec = false; continue; }
-    if (lay) { if (c === 2) lay.n = v.trim(); else if (c === 62) lay.c = Math.abs(parseInt(v, 10)) || 7; if (lay.n) lcol[lay.n] = lay.c; continue; }
+    if (lay) { if (c === 2) lay.n = v.trim(); else if (c === 62) lay.c = Math.abs(parseInt(v, 10)) || 7; else if (c === 6) lay.lt = v.trim(); if (lay.n) { lcol[lay.n] = lay.c; llt[lay.n] = lay.lt; } continue; }
     if (!cur) { if (poly && c === 70) poly.f = parseInt(v, 10) || 0; else if (poly && c === 8) poly.l = v.trim(); continue; }
     if (cur.t === 'VERTEX') { if (c === 10) poly.x.push(parseFloat(v)); else if (c === 20) poly.y.push(parseFloat(v)); continue; }
     if (c === 8) cur.l = v.trim(); else if (c === 2 && cur.t === 'INSERT') cur.nm = v.trim(); else if (c === 10) cur.x.push(parseFloat(v)); else if (c === 20) cur.y.push(parseFloat(v)); else if (c === 11) cur.x1 = parseFloat(v); else if (c === 21) cur.y1 = parseFloat(v);
-    else if (c === 70) cur.f = parseInt(v, 10) || 0; else if (c === 62) cur.col = parseInt(v, 10); else if (c === 72) cur.ha = parseInt(v, 10) || 0; else if (c === 73) cur.va = parseInt(v, 10) || 0; else if (c === 71) cur.at = parseInt(v, 10) || 0; else if (c === 40) cur.h = parseFloat(v); else if (c === 1 || c === 3) cur.s = (c === 3 ? (cur.s || '') : '') + v; else if (c === 50) cur.a0 = parseFloat(v); else if (c === 51) cur.a1 = parseFloat(v);
+    else if (c === 70) cur.f = parseInt(v, 10) || 0; else if (c === 6) cur.lt = v.trim(); else if (c === 62) cur.col = parseInt(v, 10); else if (c === 72) cur.ha = parseInt(v, 10) || 0; else if (c === 73) cur.va = parseInt(v, 10) || 0; else if (c === 71) cur.at = parseInt(v, 10) || 0; else if (c === 40) cur.h = parseFloat(v); else if (c === 1 || c === 3) cur.s = (c === 3 ? (cur.s || '') : '') + v; else if (c === 50) cur.a0 = parseFloat(v); else if (c === 51) cur.a1 = parseFloat(v);
   }
-  flush(); if (poly) ents.push(poly); return { ents: ents, lcol: lcol };
+  flush(); if (poly) ents.push(poly); return { ents: ents, lcol: lcol, llt: llt };
 }
 function dxfText(s) { return String(s || '').replace(/\\P/g, ' ').replace(/\{?\\[A-Za-z][^;]*;/g, '').replace(/[{}]/g, '').replace(/%%[cC]/g, 'Ø').replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±').trim(); }
 // VN-2000 -> WGS84 bằng lặp Newton (dùng chính hàm thuận VN.fromWgs đã kiểm chứng)
@@ -1116,9 +1116,11 @@ function buildFromEnts(name, P, cm) {
   var layers = {}, ent = 0, leaders = [], insRaw = P.ins0 || E.filter(function (e) { return e.t === 'INSERT' && e.x.length; }).map(function (e) { return { x: e.x[0], y: e.y[0], l: e.l || '0', n: e.nm || '' }; });
   var get = function (l) { return layers[l] || (layers[l] = { c: aciCol(P.lcol[l] || 7), on: true, L: [], T: [] }); };
   var sc = 1; try { var q0 = cv(xs[0], ys[0]), l0 = unmerc(q0[0], q0[1]); sc = 1 / Math.cos(l0[1] * D2R); } catch (e0) { }
-  var addL = function (l, pts, col) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } var ob = { b: b, p: pts }; if (col > 0 && col < 256) ob.k = aciCol(col); get(l).L.push(ob); ent++; };
+  var curDash = 0, DASHRX = /dash|hidden|center|phantom|dot|divide|border|iso0[2-9]|iso1/i;
+  var addL = function (l, pts, col) { if (pts.length < 4) return; var b = [1e18, 1e18, -1e18, -1e18]; for (var k = 0; k < pts.length; k += 2) { b[0] = Math.min(b[0], pts[k]); b[2] = Math.max(b[2], pts[k]); b[1] = Math.min(b[1], pts[k + 1]); b[3] = Math.max(b[3], pts[k + 1]); } var ob = { b: b, p: pts }; if (curDash) ob.d = 1; if (col > 0 && col < 256) ob.k = aciCol(col); get(l).L.push(ob); ent++; };
   E.forEach(function (e) {
     var t = e.t, l = e.l || '0', k, q, a;
+    var ltn = e.lt && !/bylayer/i.test(e.lt) ? e.lt : ((P.llt && P.llt[l]) || ''); curDash = DASHRX.test(ltn) ? 1 : 0;
     if (t === 'LINE' && e.x.length && e.x1 !== undefined) { var A = cv(e.x[0], e.y[0]), B = cv(e.x1, e.y1); addL(l, [A[0], A[1], B[0], B[1]], e.col); }
     else if (t === 'LWPOLYLINE' || t === 'POLYLINE') { var pts = []; for (k = 0; k < e.x.length; k++) { q = cv(e.x[k], e.y[k]); pts.push(q[0], q[1]); } if ((e.f & 1) && pts.length > 2) pts.push(pts[0], pts[1]); addL(l, pts, e.col); }
     else if (t === 'LEADER' && e.x.length >= 2) { var lp = [], lq; for (k = 0; k < e.x.length; k++) { lq = cv(e.x[k], e.y[k]); lp.push(lq[0], lq[1]); } addL(l, lp, e.col); leaders.push({ tip: [lp[0], lp[1]], tail: [lp[lp.length - 2], lp[lp.length - 1]] }); }
@@ -1343,7 +1345,7 @@ function inRing(x, y, r) { var c = false; for (var i = 0, j = r.length - 1; i < 
 function buildParcelsFromDrawing(o, cm) {
   // Thuật toán theo Engine.cs của bản độc lập: dựng các ô kín nhiều phương án khe hở -> đi từ NHÃN, chọn ô chứa điểm nhãn có DT khớp nhãn
   // (<=6% hoặc 2,5 m²) -> quét rộng 40 m cho nhãn nằm NGOÀI thửa -> thử đảo số thửa/diện tích -> ô "cần kiểm tra" -> báo lỗi.
-  var segs = []; o.lines.concat(o.extra ? [o.extra] : []).forEach(function (k) { dxf.layers[k].L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) segs.push([ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3]]); }); });
+  var segs = []; o.lines.concat(o.extra ? [o.extra] : []).forEach(function (k) { dxf.layers[k].L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) segs.push([ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3], ob.d ? 1 : 0]); }); });
   if (!segs.length) throw new Error('Layer ranh thửa không có nét nào');
   // RANH THU HỒI TRƯỚC: chỉ dựng thửa quanh ranh dự án (như Engine: lọc nhãn "chạm ranh", chỉ đọc ranh thửa trong khung dự án + vùng đệm) rồi tính thu hồi ngay
   var regs = o.ranh ? cutRegions([o.ranh], false) : [], rbb = null, scx = 1 / Math.cos(0.37);
@@ -1354,6 +1356,10 @@ function buildParcelsFromDrawing(o, cm) {
     var cm0 = 600 * scx, cb = [rbb[0] - cm0, rbb[1] - cm0, rbb[2] + cm0, rbb[3] + cm0], n0 = segs.length;
     segs = segs.filter(function (g) { return Math.max(g[0], g[2]) >= cb[0] && Math.min(g[0], g[2]) <= cb[2] && Math.max(g[1], g[3]) >= cb[1] && Math.min(g[1], g[3]) <= cb[3]; });
   }
+  // ranh bổ sung tự động (layer đường nét khác như mép đường/kênh): chỉ dùng ở các phương án dự phòng "+ranh bổ sung"
+  var exSegs = [], usedL = {}; [o.lines[0], o.extra, o.num, o.land, o.area, o.ranh].forEach(function (k) { if (k) usedL[k] = 1; });
+  Object.keys(dxf.layers).forEach(function (k) { var L = dxf.layers[k].L; if (usedL[k] || L.length < 20) return; L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) { var g = [ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3], ob.d ? 1 : 0]; if (!rbb || (Math.max(g[0], g[2]) >= rbb[0] - 600 * scx && Math.min(g[0], g[2]) <= rbb[2] + 600 * scx && Math.max(g[1], g[3]) >= rbb[1] - 600 * scx && Math.min(g[1], g[3]) <= rbb[3] + 600 * scx)) exSegs.push(g); } }); });
+  if (exSegs.length > 60000) exSegs = [];
   var distReg = function (x, y) { var d = 1e18; regs.forEach(function (r) { if (inRing(x, y, r.m)) d = 0; if (d === 0) return; var m = r.m; for (var i = 0, j = m.length - 1; i < m.length; j = i++) d = Math.min(d, segD(x, y, m[i][0], m[i][1], m[j][0], m[j][1])); }); return d; };
   if (segs.length > 60000) throw new Error('Quá nhiều nét (' + segs.length + ') - hãy chọn đúng layer ranh thửa');
   var pool = [], seen = {};
@@ -1414,9 +1420,11 @@ function buildParcelsFromDrawing(o, cm) {
     tips.sort(function (a, b) { return a[0] - b[0]; }); if (tips.length) l.ltip = tips.slice(0, 3).map(function (x) { return x[1]; });
   });
   // ---- 2. các phương án ô kín
-  var tolM = [0, 0.4, 1.2, 2.5], plans = [];
-  tolM.forEach(function (tm) {
-    var faces = drawFaces(segs, 0.03, tm * 1.08, false), list = [];
+  var planDefs = [{ tm: 0 }, { tm: 0.4 }, { tm: 1.2 }, { tm: 2.5 }, { tm: 0.4, nd: 1 }, { tm: 1.2, nd: 1 }, { tm: 0, ex: 1 }, { tm: 1.2, ex: 1 }, { tm: 1.2, nd: 1, ex: 1 }], plans = [];
+  if (!exSegs.length) planDefs = planDefs.filter(function (d) { return !d.ex; });
+  planDefs.forEach(function (pd) {
+    var tm = pd.tm, sg = pd.nd ? segs.filter(function (g) { return !g[4]; }) : segs; if (pd.ex) sg = sg.concat(exSegs);
+    var faces = drawFaces(sg, 0.03, tm * 1.08, false), list = [];
     faces.forEach(function (f) {
       var xs = f.map(function (q) { return q[0]; }), ys = f.map(function (q) { return q[1]; });
       var ll = f.map(function (q) { return unmerc(q[0], q[1]); }), geo = Math.abs(sArea(planar(ll, cm)));
@@ -1426,7 +1434,7 @@ function buildParcelsFromDrawing(o, cm) {
       list.push(q);
     });
     var G = {}, CS = 40; list.forEach(function (q, i) { for (var a = Math.floor(q.b[0] / CS); a <= Math.floor(q.b[2] / CS); a++) for (var b = Math.floor(q.b[1] / CS); b <= Math.floor(q.b[3] / CS); b++) (G[a + ',' + b] || (G[a + ',' + b] = [])).push(q); });
-    plans.push({ tm: tm, list: list, G: G, CS: CS });
+    plans.push({ tm: tm, nd: pd.nd, ex: pd.ex, list: list, G: G, CS: CS });
   });
   var near = function (pl, x, y, R) { var out = [], seenq = {}; for (var a = Math.floor((x - R) / pl.CS); a <= Math.floor((x + R) / pl.CS); a++) for (var b = Math.floor((y - R) / pl.CS); b <= Math.floor((y + R) / pl.CS); b++) (pl.G[a + ',' + b] || []).forEach(function (q) { if (seenq[q.key + q.a]) return; seenq[q.key + q.a] = 1; if (x + R >= q.b[0] && x - R <= q.b[2] && y + R >= q.b[1] && y - R <= q.b[3]) out.push(q); }); return out; };
   var ringDist = function (q, x, y) { if (inRing(x, y, q.ring)) return 0; var d = 1e18, r = q.ring; for (var i = 0, j = r.length - 1; i < r.length; j = i++) d = Math.min(d, segD(x, y, r[i][0], r[i][1], r[j][0], r[j][1])); return d; };
@@ -1522,13 +1530,13 @@ function buildParcelsFromDrawing(o, cm) {
     var u = unmerc(l.x, l.y); failed.push({ thua: l.thua, lon: u[0], lat: u[1], why: diagnose(l), area: l.area });
   });
   // ---- 4. xuất thửa
-  plans.forEach(function (pl) { pl.list.forEach(function (q) { q.tm = pl.tm; }); });
+  plans.forEach(function (pl) { pl.list.forEach(function (q) { q.tm = pl.tm; q.nd = pl.nd; q.ex = pl.ex; }); });
   var parcels = [], ids = {}, nolab = 0, nmerged = 0, ownT = pool.filter(function (t) { return !taken[t.i] && /[A-Za-zÀ-ỹ]/.test(t.t) && !/\d/.test(t.t) && t.t.length >= 5 && t.t.indexOf(' ') > 0; });
   rows.forEach(function (r) {
     var l = r.l, q = r.q, owner = l.owner;
     if (!owner) { var tt = ownT.filter(function (t) { return t.x > q.b[0] && t.x < q.b[2] && t.y > q.b[1] && t.y < q.b[3] && inRing(t.x, t.y, q.ring); }); if (tt.length) owner = tt[0].t; }
     var dt = l.area > 0 ? l.area : Math.round(q.a * 10) / 10, id = (l.to ? l.to + '/' : '') + l.thua; if (ids[id]) { ids[id]++; id = id + '(' + ids[id] + ')'; } else ids[id] = 1;
-    var notes = []; if (r.how) notes.push(r.how); if (q.tm > 0) notes.push('dựng với khe hở ' + q.tm + ' m');
+    var notes = []; if (r.how) notes.push(r.how); if (q.tm > 0) notes.push('dựng với khe hở ' + q.tm + ' m'); if (q.nd) notes.push('bỏ nét đứt'); if (q.ex) notes.push('+ranh bổ sung (đường/kênh)');
     parcels.push({ id: id, to: l.to, thua: l.thua, loai: l.land, owner: owner, dtNhan: dt, dtThuHoi: 0, dtConLai: dt, status: 0, note: notes.join('; '), ring: q.ll.concat([q.ll[0]]) });
   });
   if (o.unl) {   // ô không có nhãn (kênh/đường/phần còn lại)
