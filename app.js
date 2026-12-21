@@ -1345,6 +1345,16 @@ function buildParcelsFromDrawing(o, cm) {
   // (<=6% hoặc 2,5 m²) -> quét rộng 40 m cho nhãn nằm NGOÀI thửa -> thử đảo số thửa/diện tích -> ô "cần kiểm tra" -> báo lỗi.
   var segs = []; o.lines.concat(o.extra ? [o.extra] : []).forEach(function (k) { dxf.layers[k].L.forEach(function (ob) { for (var i = 0; i + 3 < ob.p.length; i += 2) segs.push([ob.p[i], ob.p[i + 1], ob.p[i + 2], ob.p[i + 3]]); }); });
   if (!segs.length) throw new Error('Layer ranh thửa không có nét nào');
+  // RANH THU HỒI TRƯỚC: chỉ dựng thửa quanh ranh dự án (như Engine: lọc nhãn "chạm ranh", chỉ đọc ranh thửa trong khung dự án + vùng đệm) rồi tính thu hồi ngay
+  var regs = o.ranh ? cutRegions([o.ranh], false) : [], rbb = null, scx = 1 / Math.cos(0.37);
+  if (o.ranh && !cm) throw new Error('Cần kinh tuyến trục VN-2000 để tính thu hồi (nhập khi được hỏi)');
+  if (o.ranh && !regs.length) throw new Error('Layer ranh thu hồi "' + o.ranh + '" không có polyline kín nào');
+  if (regs.length) {
+    regs.forEach(function (r) { r.m = r.ll.map(function (c) { return merc(c[0], c[1]); }); r.q = cm ? vnPts(r.ll, cm) : null; rbb = rbb ? [Math.min(rbb[0], r.b[0]), Math.min(rbb[1], r.b[1]), Math.max(rbb[2], r.b[2]), Math.max(rbb[3], r.b[3])] : r.b.slice(); });
+    var cm0 = 200 * scx, cb = [rbb[0] - cm0, rbb[1] - cm0, rbb[2] + cm0, rbb[3] + cm0], n0 = segs.length;
+    segs = segs.filter(function (g) { return Math.max(g[0], g[2]) >= cb[0] && Math.min(g[0], g[2]) <= cb[2] && Math.max(g[1], g[3]) >= cb[1] && Math.min(g[1], g[3]) <= cb[3]; });
+  }
+  var distReg = function (x, y) { var d = 1e18; regs.forEach(function (r) { if (inRing(x, y, r.m)) d = 0; if (d === 0) return; var m = r.m; for (var i = 0, j = m.length - 1; i < m.length; j = i++) d = Math.min(d, segD(x, y, m[i][0], m[i][1], m[j][0], m[j][1])); }); return d; };
   if (segs.length > 60000) throw new Error('Quá nhiều nét (' + segs.length + ') - hãy chọn đúng layer ranh thửa');
   var pool = [], seen = {};
   [o.num, o.land, o.area].forEach(function (k, ri) { if (k && dxf.layers[k] && !seen[k + ri]) { seen[k + ri] = 1; dxf.layers[k].T.forEach(function (t) { pool.push({ x: t.x, y: t.y, t: String(t.t).trim(), r: ri, ly: k }); }); } });
@@ -1462,7 +1472,8 @@ function buildParcelsFromDrawing(o, cm) {
     return null;
   };
   var accept = function (l, r, how) { claimed[r.q.key] = 1; ip(r.q); accepted.push(r.q); rows.push({ l: l, q: r.q, c: r.c, how: how }); };
-  var order = labels.filter(function (l) { return l.area > 0; }).concat(labels.filter(function (l) { return !(l.area > 0); }));
+  var consL = regs.length ? labels.filter(function (l) { var reach = (60 + (l.area > 0 ? l.area / 2 : 0)) * scx, ok = distReg(l.x, l.y) <= reach; if (!ok && l.cent) ok = distReg(l.cent[0], l.cent[1]) <= reach; if (!ok && l.tip) ok = distReg(l.tip[0], l.tip[1]) <= reach; return ok; }) : labels;
+  var order = consL.filter(function (l) { return l.area > 0; }).concat(consL.filter(function (l) { return !(l.area > 0); }));
   var unres = [], checks = new Map();
   order.forEach(function (l) { var r = findFor(l); if (r.q) accept(l, r, ''); else { unres.push(l); if (r.chk) checks.set(l, r.chk); } });
   // ghép toàn cục theo diện tích: mọi cặp (nhãn, ô) trong 40 m có DT khớp, chi phí = khoảng cách + sai số DT; chọn cặp rẻ nhất trước (mỗi nhãn / ô dùng 1 lần)
@@ -1528,7 +1539,18 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  return { v: 1, kind: 'gpmb-package', name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab, nmerged: nmerged, failed: failed };
+  var ncut = 0, tcut = 0;
+  if (regs.length && cm) {
+    parcels = parcels.filter(function (p) {
+      var rl = p.ring.slice(0, -1), pq = vnPts(rl, cm), geo = Math.abs(sArea(pq)), mb = [1e18, 1e18, -1e18, -1e18];
+      rl.forEach(function (c) { var m = merc(c[0], c[1]); mb[0] = Math.min(mb[0], m[0]); mb[2] = Math.max(mb[2], m[0]); mb[1] = Math.min(mb[1], m[1]); mb[3] = Math.max(mb[3], m[1]); });
+      var c = 0; regs.forEach(function (r) { if (r.b[2] < mb[0] || r.b[0] > mb[2] || r.b[3] < mb[1] || r.b[1] > mb[3]) return; c += interArea(pq, r.q); }); c = Math.min(c, geo);
+      if (c < 0.05) return false;
+      var dt = p.dtNhan > 0 ? p.dtNhan : geo, adj = Math.round(Math.min(dt, c * dt / (geo || 1)) * 10) / 10;
+      p.dtThuHoi = adj; p.dtConLai = Math.max(0, Math.round((dt - adj) * 10) / 10); ncut++; tcut += adj; return true;
+    });
+  }
+  return { v: 1, kind: 'gpmb-package', ncut: ncut, tcut: tcut, name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab, nmerged: nmerged, failed: failed };
 }
 var COMB = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/, LANDRX = /^[A-Z+]{2,8}$/, INTRX = /^\d+$/, DECRX = /^\d+[.,]\d+$/;
 function isFrameName(n) { return /KHUNG|FRAME|GRID|LUOI|TITLE|TIEUDE|VIEWPORT|DEFPOINTS|KICHTHUOC|DIM|GACHNGANG/i.test(n || ''); }
@@ -1576,16 +1598,16 @@ function layerDialog(goCut) {
   dialog('<h3>Chọn layer trong bản vẽ</h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
-    '<button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
+    '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
   var read = function () { var g = function (i) { return $(i).value; }; layerCfg = { name: dxf.name, line: g('lyLine'), num: g('lyNum'), land: g('lyLand'), area: g('lyArea'), extra: g('lyExtra'), ranh: g('lyRanh'), cent: g('lyCent'), to: $('lyTo').value.trim(), unl: $('lyUnl').checked }; kvSet('dxfcfg', layerCfg); return layerCfg; };
   var build = function (c, done) {
     if (!c.line) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Chưa chọn layer ranh thửa.</p>'; return; }
     $('lyOut').innerHTML = '<p>Đang dựng thửa…</p>';
     getCm().then(function (cm) { setTimeout(function () {
       try {
-        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, cent: c.cent, to: c.to, unl: c.unl }, cm);
+        var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, cent: c.cent, ranh: c.ranh && c.ranh !== c.line ? c.ranh : '', to: c.to, unl: c.unl }, cm);
         if (!j.parcels.length) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Không dựng được thửa nào. Kiểm tra lại layer ranh thửa và layer nhãn.</p>'; return; }
-        closeDlg(); loadPackage(j); toast('Dựng được ' + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không nhãn (K1, K2…)' : '') + (j.failed && j.failed.length ? ' · ' + j.failed.length + ' thửa CHƯA dựng được (ranh hở)' : ''));
+        closeDlg(); loadPackage(j); toast((j.ncut ? 'Thu hồi: ' + j.ncut + ' thửa chạm ranh, tổng ' + f1(j.tcut) + ' m² · ' : 'Dựng được ') + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không nhãn (K1, K2…)' : '') + (j.failed && j.failed.length ? ' · ' + j.failed.length + ' thửa CHƯA dựng được (ranh hở)' : ''));
         if (j.failed && j.failed.length) failDialog(j.failed); if (done) done();
       } catch (e) { $('lyOut').innerHTML = '<p style="color:#fbbf24">' + esc(e.message) + '</p>'; }
     }, 30); });
