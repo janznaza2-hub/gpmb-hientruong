@@ -186,7 +186,7 @@ function draw() {
     if (p.bb[2] < vx0 || p.bb[0] > vx1 || p.bb[3] < vy0 || p.bb[1] > vy1) return;
     var s = stOf(p); if (!filt[s]) return; vis.push(p);
     g.beginPath(); var a = p.pts; for (var i = 0; i < a.length; i += 2) { var px = X(a[i]), py = Y(a[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath();
-    if (cadOn) { if (s > 0) { g.globalAlpha = 0.28; g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; } return; }
+    if (cadOn) { g.globalAlpha = s > 0 ? 0.35 : 0.3; g.fillStyle = s > 0 ? COL[s] : '#38bdf8'; g.fill(); g.globalAlpha = 1; g.strokeStyle = s > 0 ? COL[s] : '#38bdf8'; g.lineWidth = 1.6; g.stroke(); return; }   // tô cả thửa chưa kiểm kê để thấy thửa đã dựng
     g.globalAlpha = base === 'none' ? 0.7 : 0.5; g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke();
   });
   if (sel && filt[stOf(sel)]) {
