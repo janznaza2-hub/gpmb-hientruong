@@ -1563,7 +1563,7 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  var info = 'Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
+  var info = 'v33 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
   if (parcels.length <= 2 && consL.length >= 10) throw new Error('Chỉ dựng được ' + parcels.length + ' thửa trong khi có ' + consL.length + ' nhãn cần xét. ' + info + '. Hãy kiểm tra: "Ranh thửa" phải là layer chứa ranh các thửa (nhiều nét), KHÔNG phải layer ranh dự án; ranh dự án chọn ở dòng "Ranh thu hồi / dự án".');
   var ncut = 0, tcut = 0;
   if (regs.length && cm) {
@@ -1639,7 +1639,7 @@ function layerDialog(goCut) {
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
-  dialog('<h3>Chọn layer trong bản vẽ</h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v33</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
@@ -1652,7 +1652,7 @@ function layerDialog(goCut) {
         var j = buildParcelsFromDrawing({ lines: [c.line], extra: c.extra, num: c.num, land: c.land, area: c.area, cent: c.cent, ranh: c.ranh && c.ranh !== c.line ? c.ranh : '', to: c.to, unl: c.unl }, cm);
         if (!j.parcels.length) { $('lyOut').innerHTML = '<p style="color:#fbbf24">Không dựng được thửa nào. Kiểm tra lại layer ranh thửa và layer nhãn.</p>'; return; }
         closeDlg(); loadPackage(j); toast(((j.info && j.ncut) ? '[' + j.info + '] ' : '') + (j.ncut ? 'Thu hồi: ' + j.ncut + ' thửa chạm ranh, tổng ' + f1(j.tcut) + ' m² · ' + ((j.skipOut || j.skipDup) ? '(bỏ qua ' + (j.skipOut || 0) + ' nhãn ngoài ranh, ' + (j.skipDup || 0) + ' nhãn lặp) · ' : '') : 'Dựng được ') + j.parcels.length + ' thửa' + (j.nolab ? ', ' + j.nolab + ' ô không nhãn (K1, K2…)' : '') + (j.failed && j.failed.length ? ' · ' + j.failed.length + ' thửa CHƯA dựng được (ranh hở)' : ''));
-        if (j.failed && j.failed.length) failDialog(j.failed); if (done) done();
+        if (j.failed && j.failed.length) failDialog(j.failed, j.info); if (done) done();
       } catch (e) { $('lyOut').innerHTML = '<p style="color:#fbbf24">' + esc(e.message) + '</p>'; }
     }, 30); });
   };
@@ -1664,11 +1664,11 @@ function layerDialog(goCut) {
     if (pkg) go(); else build(c, go);
   };
 }
-function failDialog(list) {
+function failDialog(list, info) {
   var cnt = { out: 0, multi: 0, taken: 0, area: 0 };
   list.forEach(function (x) { var k = String(x.why || '').split(':')[0]; if (cnt[k] !== undefined) cnt[k]++; });
   var txt = function (x) { var w = String(x.why || '').split(':'); if (w[0] === 'out') return 'nhãn không nằm trong ô kín nào (ranh hở)'; if (w[0] === 'multi') return 'ô kín chứa thêm ' + w[1] + ' nhãn khác (thiếu đường ngăn), DT ô ' + w[2] + ' m²'; if (w[0] === 'taken') return 'ô DT ' + w[1] + ' m² đã gán cho thửa khác'; if (w[0] === 'area') return 'ô DT ' + w[1] + ' m² lệch DT nhãn ' + x.area + ' m²'; return ''; };
-  var h = '<h3>' + list.length + ' thửa chưa dựng được</h3><p>Ranh hở: <b>' + cnt.out + '</b> · thiếu đường ngăn (ô chứa nhiều nhãn): <b>' + cnt.multi + '</b> · ô đã giao thửa khác: <b>' + cnt.taken + '</b> · lệch diện tích: <b>' + cnt.area + '</b>. Bấm vào dòng để xem vị trí.</p><div style="max-height:44vh;overflow:auto">';
+  var h = '<h3>' + list.length + ' thửa chưa dựng được</h3><p style="font-size:11px;color:#9aa0b8">' + esc(info || '') + '</p><p>Ranh hở: <b>' + cnt.out + '</b> · thiếu đường ngăn (ô chứa nhiều nhãn): <b>' + cnt.multi + '</b> · ô đã giao thửa khác: <b>' + cnt.taken + '</b> · lệch diện tích: <b>' + cnt.area + '</b>. Bấm vào dòng để xem vị trí.</p><div style="max-height:44vh;overflow:auto">';
   list.slice(0, 300).forEach(function (x, i) { h += '<div data-f="' + i + '" style="padding:5px 4px;border-bottom:1px solid #2a2650"><b>' + esc(x.thua) + '</b> <small>' + esc(txt(x)) + '</small></div>'; });
   dialog(h + '</div><button id="fdCsv">Xuất danh sách (CSV)</button><button id="fdNo" class="pri">Đóng</button>'); $('fdNo').onclick = closeDlg;
   $('fdCsv').onclick = function () { var c = '\ufeffThửa,Lý do,DT nhãn\r\n'; list.forEach(function (x) { c += [x.thua, '"' + txt(x) + '"', x.area || ''].join(',') + '\r\n'; }); var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([c], { type: 'text/csv' })); a.download = 'thua_chua_dung_duoc.csv'; a.click(); };
