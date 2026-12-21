@@ -103,7 +103,7 @@ function setPkg(p) {
   if (typeof kvGet === 'function') kvGet('cm').then(function (v) { if (v) cmKnown = +v; });
   pkg = p; byId = {};
   if (p.steps && p.steps.length === 5) ST = p.steps.map(String); else ST = ['Chưa kiểm kê', 'Đã kiểm kê', 'Đã họp dân', 'Đã chi trả', 'Đã bàn giao'];
-  (pkg.parcels || []).forEach(function (q) { q.id = String(q.id); prep(q); });
+  (pkg.parcels || []).forEach(function (q) { q.id = String(q.id); prep(q); q.cutm = (q.cut || []).map(function (rg) { return rg.map(function (c) { return merc(c[0], c[1]); }); }); });
   pkg.all = (pkg.parcels || []).filter(function (q) { return q.pts.length >= 6; }); applySplits(true);
   (pkg.ranh || []).forEach(function (rg, i) { var a = []; rg.forEach(function (pt) { a.push(merc(pt[0], pt[1])); }); pkg.ranh[i] = { pts: a }; });
   $('pkgName').textContent = pkg.name || 'Gói dữ liệu';
@@ -173,6 +173,10 @@ function drawTiles() {
 
 // ---------------------------------------------------------------- vẽ
 var rq = 0; function scheduleDraw() { if (!rq) rq = requestAnimationFrame(function () { rq = 0; draw(); }); }
+function drawCut(p) {   // phần thửa nằm trong ranh thu hồi: tô đỏ cam đặc
+  g.beginPath(); p.cutm.forEach(function (rg) { rg.forEach(function (m, i) { var px = X(m[0]), py = Y(m[1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); }); g.closePath(); });
+  g.globalAlpha = 0.6; g.fillStyle = '#f97316'; g.fill(); g.globalAlpha = 1;
+}
 function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0); var cadOn = cadView && dxf; g.fillStyle = cadOn ? '#000' : (base === 'none' ? '#1b2128' : '#202a33'); g.fillRect(0, 0, W, H);
   if (!cadOn) drawTiles(); drawDxf(); $('attr').textContent = !cadOn && base !== 'none' && SRC[base] ? SRC[base].a : '';
@@ -186,8 +190,9 @@ function draw() {
     if (p.bb[2] < vx0 || p.bb[0] > vx1 || p.bb[3] < vy0 || p.bb[1] > vy1) return;
     var s = stOf(p); if (!filt[s]) return; vis.push(p);
     g.beginPath(); var a = p.pts; for (var i = 0; i < a.length; i += 2) { var px = X(a[i]), py = Y(a[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath();
-    if (cadOn) { g.globalAlpha = s > 0 ? 0.35 : 0.3; g.fillStyle = s > 0 ? COL[s] : '#38bdf8'; g.fill(); g.globalAlpha = 1; g.strokeStyle = s > 0 ? COL[s] : '#38bdf8'; g.lineWidth = 1.6; g.stroke(); return; }   // tô cả thửa chưa kiểm kê để thấy thửa đã dựng
-    g.globalAlpha = base === 'none' ? 0.7 : 0.5; g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke();
+    var hasCut = p.cutm && p.cutm.length;
+    if (cadOn) { g.globalAlpha = hasCut ? 0.1 : (s > 0 ? 0.35 : 0.3); g.fillStyle = s > 0 ? COL[s] : '#38bdf8'; g.fill(); g.globalAlpha = 1; g.strokeStyle = s > 0 ? COL[s] : '#38bdf8'; g.lineWidth = 1.6; g.stroke(); if (hasCut) drawCut(p); return; }   // tô cả thửa chưa kiểm kê để thấy thửa đã dựng
+    g.globalAlpha = hasCut ? 0.15 : (base === 'none' ? 0.7 : 0.5); g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke(); if (hasCut) drawCut(p);
   });
   if (sel && filt[stOf(sel)]) {
     g.beginPath(); var b = sel.pts; for (var j = 0; j < b.length; j += 2) { var qx = X(b[j]), qy = Y(b[j + 1]); if (j) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath();
@@ -1566,7 +1571,10 @@ function buildParcelsFromDrawing(o, cm) {
       var rl = p.ring.slice(0, -1), pq = vnPts(rl, cm), geo = Math.abs(sArea(pq)), mb = [1e18, 1e18, -1e18, -1e18];
       rl.forEach(function (c) { var m = merc(c[0], c[1]); mb[0] = Math.min(mb[0], m[0]); mb[2] = Math.max(mb[2], m[0]); mb[1] = Math.min(mb[1], m[1]); mb[3] = Math.max(mb[3], m[1]); });
       var c = 0; regs.forEach(function (r) { if (r.b[2] < mb[0] || r.b[0] > mb[2] || r.b[3] < mb[1] || r.b[1] > mb[3]) return; c += interArea(pq, r.q); }); c = Math.min(c, geo);
-      if (c <= 0.01) return false;   // như AddRow: giao <= 0.01 m² thì bỏ
+      if (c <= 0.01) return false;
+      if (/^Không có nhãn/.test(p.note || '') && c < 5) return false;   // như MinFill của Engine: mảnh không nhãn < 5 m² bỏ   // như AddRow: giao <= 0.01 m² thì bỏ
+      var pcs = []; regs.forEach(function (r) { if (r.b[2] < mb[0] || r.b[0] > mb[2] || r.b[3] < mb[1] || r.b[1] > mb[3]) return; var sj = rl.map(function (c0) { return merc(c0[0], c0[1]); }), cl = r.m.slice(); if (sArea(sj) < 0) sj.reverse(); if (sArea(cl) < 0) cl.reverse(); earClip(cl).forEach(function (tr) { var pc = clipConvex(sj, tr); if (pc.length > 2) pcs.push(pc.map(function (m) { return unmerc(m[0], m[1]); })); }); });
+      p.cut = pcs;   // phần nằm trong ranh thu hồi (để tô riêng)
       var ar = p._ar || geo, lab = p._lab || 0, cc = Math.min(c, ar);
       if (p._c === 1 && lab > 0 && ar > lab) cc = Math.min(cc, lab);
       var basis = (p._c === 1 && lab > 0) ? lab : ar, adj = Math.round(cc * 10) / 10;
@@ -1586,7 +1594,7 @@ function buildParcelsFromDrawing(o, cm) {
   });
   parcels.sort(function (a, b) { return (leadNum(a.to) - leadNum(b.to)) || (leadNum(a.thua) - leadNum(b.thua)) || (a.thua < b.thua ? -1 : a.thua > b.thua ? 1 : 0); });
   parcels.forEach(function (p) { delete p._c; delete p._ar; delete p._lab; delete p._seq; });
-  return { v: 1, kind: 'gpmb-package', info: info, ncut: ncut, tcut: tcut, skipOut: nskipOut, skipDup: nskipDup, name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: [], nolab: nolab, nmerged: nmerged, failed: failed };
+  return { v: 1, kind: 'gpmb-package', info: info, ncut: ncut, tcut: tcut, skipOut: nskipOut, skipDup: nskipDup, name: (dxf.name || 'Bản vẽ').replace(/\.[^.]+$/, ''), created: stamp(), cm: cm, parcels: parcels, ranh: regs.map(function (r) { return r.ll; }), nolab: nolab, nmerged: nmerged, failed: failed };
 }
 var COMB = /^\s*([A-Z+]{2,8})\s*(\d+)\s*\/\s*(\d+(?:[.,]\d+)?)\s*$/, LANDRX = /^[A-Z+]{2,8}$/, INTRX = /^\d+$/, DECRX = /^\d+[.,]\d+$/;
 function isFrameName(n) { return /KHUNG|FRAME|GRID|LUOI|TITLE|TIEUDE|VIEWPORT|DEFPOINTS|KICHTHUOC|DIM|GACHNGANG/i.test(n || ''); }
