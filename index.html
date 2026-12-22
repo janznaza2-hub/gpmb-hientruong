@@ -26,6 +26,11 @@
 </header>
 
 <canvas id="map"></canvas>
+<div id="cmpBar" class="hide"><span class="cmpH">&#9664;&#9654;</span></div>
+<div id="cmpL" class="cmpLb"></div><div id="cmpR" class="cmpLb cmpRb"></div>
+<div id="cmpPanel" class="hide"><select id="cmpMode"><option value="swipe">Thanh trượt</option><option value="split">Chia đôi màn hình</option><option value="pdiff">Đổi giữa hai gói thửa (số thửa, diện tích…)</option><option value="change">Phát hiện thay đổi (2 bản vẽ)</option></select><div id="cmpInfo" class="hide"></div><select id="cmpSelA"></select><button id="cmpSwap" aria-label="Đổi bên">&#8644;</button><select id="cmpSelB"></select><button id="cmpX">Đóng</button></div>
+<input type="file" id="fPkg2" accept=".json,application/json" hidden>
+<input type="file" id="fDxf2" accept=".dxf,.dwg,.dgn" hidden>
 <div id="attr"></div>
 
 <div id="fab">
@@ -56,6 +61,7 @@
     <button id="mProj">Dự án trên máy (nhiều dự án)…</button>
     <button id="mCut">Tính diện tích thu hồi từ bản vẽ…</button>
     <button id="mView">Chế độ xem: bản vẽ gốc / bản đồ nền</button>
+    <button id="mCmp">So sánh bản đồ (thanh trượt)…</button>
     <button id="mDxf">Bản vẽ nền: mở DXF / DWG / DGN…</button>
     <button id="mLoad">Nạp gói dữ liệu từ máy tính…</button>
     <button id="mUrl">Nạp gói từ đường dẫn (link)…</button>

@@ -74,3 +74,16 @@ body.tsplit .snap{display:flex}
 .cols button.on{border-color:#fff;box-shadow:0 0 0 2px #3b2f8f}
 body.tsplit .cols{display:none}
 
+
+#cmpBar{position:fixed;top:0;bottom:0;width:44px;z-index:6;touch-action:none;display:flex;align-items:center;justify-content:center;cursor:ew-resize}
+#cmpBar .cmpH{background:#fff;color:#1b1f3b;border-radius:20px;padding:10px 6px;font-size:12px;box-shadow:0 2px 10px #000a;letter-spacing:-2px}
+.cmpLb{position:fixed;top:calc(env(safe-area-inset-top) + 150px);left:8px;z-index:5;background:#000a;color:#fff;font-size:12px;padding:3px 8px;border-radius:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.cmpRb{left:auto;right:8px}
+body:not(.cmp) .cmpLb{display:none}
+#cmpPanel{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:7;background:var(--panel);border-radius:16px;padding:10px;display:flex;gap:6px;align-items:center;box-shadow:0 6px 24px #000b}
+#cmpPanel select{flex:1;min-width:0;padding:10px 6px;border-radius:10px;background:#2c2a50;color:#fff;border:0;font-size:14px}
+#cmpPanel button{padding:10px 12px;border-radius:10px;border:0;background:#2c2a50;color:#fff;font-size:14px}
+#cmpPanel #cmpX{background:#7c5cff}
+#cmpPanel{flex-wrap:wrap}
+#cmpMode{flex:1 0 100%!important}
+#cmpInfo{flex:1 0 100%;font-size:12px;color:#cfd2ff;line-height:1.4}
