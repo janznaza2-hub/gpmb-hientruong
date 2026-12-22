@@ -34,7 +34,7 @@ function db() {
 function tx(store, mode, fn) {
   return db().then(function (d) { return new Promise(function (ok, err) { var t = d.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = function () { ok(r && r.result); }; t.onerror = function () { err(t.error); }; }); });
 }
-var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { dxfcfg: 1, pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1 };
+var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { dxfcfg: 1, pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1, bld: 1 };
 try { curProj = localStorage.getItem('gpmb.proj') || 'default'; var pj = JSON.parse(localStorage.getItem('gpmb.projs') || 'null'); if (pj && pj.length) projs = pj; if (!projs.some(function (q) { return q.id === curProj; })) curProj = projs[0].id; } catch (e) { }
 function projSave() { try { localStorage.setItem('gpmb.projs', JSON.stringify(projs)); localStorage.setItem('gpmb.proj', curProj); } catch (e) { } }
 function rk(k, pid) { pid = pid || curProj; return PKEYS[k] && pid !== 'default' ? 'p:' + pid + ':' + k : k; }
@@ -49,7 +49,7 @@ function photoDel(id) { return tx('photos', 'readwrite', function (s) { return s
 function photoClear(pid) { pid = pid || curProj; memPhotos = memPhotos.filter(function (x) { return (x.proj || 'default') !== pid; }); return photoAllRaw().then(function (r) { return Promise.all(r.filter(function (x) { return (x.proj || 'default') === pid; }).map(function (x) { return photoDel(x.id); })); }); }
 
 // ---------------------------------------------------------------- trạng thái
-var cutMode = 'on', dxf2 = null, cmp = { on: false, pos: 0.5, A: 'sat', B: 'cad', mode: 'swipe' }, chg = null, pdiff = null;
+var blds = [], bldSrc = '', bldOn = true, cutMode = 'on', dxf2 = null, cmp = { on: false, pos: 0.5, A: 'sat', B: 'cad', mode: 'swipe' }, chg = null, pdiff = null;
 var pkg = null, edits = {}, pins = [], shapes = [], splits = [], tomb = [], sel = null, selPin = null, selShape = null, tool = null, filt = [true, true, true, true, true];
 var dirtySeq = 0;
 var opts = { photoLoc: false, photoStamp: false, snap: true };
@@ -195,6 +195,7 @@ function drawScene() {
     if (cadOn) { g.globalAlpha = hasCut ? 0.1 : (s > 0 ? 0.35 : 0.3); g.fillStyle = s > 0 ? COL[s] : '#38bdf8'; g.fill(); g.globalAlpha = 1; g.strokeStyle = s > 0 ? COL[s] : '#38bdf8'; g.lineWidth = 1.6; g.stroke(); if (hasCut) drawCut(p); return; }   // tô cả thửa chưa kiểm kê để thấy thửa đã dựng
     g.globalAlpha = hasCut ? 0.15 : (base === 'none' ? 0.7 : 0.5); g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke(); if (hasCut) drawCut(p);
   });
+  drawBlds(vx0, vx1, vy0, vy1);
   if (sel && filt[stOf(sel)]) {
     g.beginPath(); var b = sel.pts; for (var j = 0; j < b.length; j += 2) { var qx = X(b[j]), qy = Y(b[j + 1]); if (j) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath();
     g.fillStyle = '#facc1555'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3.5; g.stroke();
@@ -222,6 +223,158 @@ function drawScene() {
   }
 }
 
+
+
+// ---------------------------------------------------------------- lớp nhà (Microsoft Building Footprints / OpenStreetMap)
+var bldItems = [];
+function bldAdd(items, src) {   // bổ sung (không ghi đè), bỏ nhà trùng
+  var seen = {}, all = []; bldItems.concat(items).forEach(function (f) { var k = f[0] + ',' + f[1] + ',' + f.length; if (!seen[k]) { seen[k] = 1; all.push(f); } });
+  var add = all.length - bldItems.length; bldSet(all, bldSrc && bldSrc.indexOf(src) < 0 ? bldSrc + ' + ' + src : (bldSrc || src)); return add;
+}
+function bldSet(items, src, quiet) {
+  bldItems = items;   // items: [[lon,lat,lon,lat,...]] (vòng ngoài, không lặp điểm đầu)
+  blds = []; bldSrc = src || '';
+  items.forEach(function (f) {
+    var n = f.length / 2; if (n < 3) return; var a = new Float64Array(n * 2), x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18, i;
+    for (i = 0; i < n; i++) { var m = merc(f[2 * i], f[2 * i + 1]); a[2 * i] = m[0]; a[2 * i + 1] = m[1]; x0 = Math.min(x0, m[0]); x1 = Math.max(x1, m[0]); y0 = Math.min(y0, m[1]); y1 = Math.max(y1, m[1]); }
+    var A = 0, cx = 0, cy = 0; for (i = 0; i < n; i++) { var k = (i + 1) % n, ax = a[2 * i] - x0, ay = a[2 * i + 1] - y0, bx = a[2 * k] - x0, by = a[2 * k + 1] - y0, cr = ax * by - bx * ay; A += cr; cx += (ax + bx) * cr; cy += (ay + by) * cr; }
+    var c = Math.abs(A) > 1e-9 ? [x0 + cx / (3 * A), y0 + cy / (3 * A)] : [(x0 + x1) / 2, (y0 + y1) / 2], lat = f[1] * Math.PI / 180, co = Math.cos(lat);
+    blds.push({ a: a, bb: [x0, y0, x1, y1], c: c, ar: Math.abs(A) / 2 * co * co, co2: co * co });
+  });
+  if (pkg) pkg.parcels.forEach(function (p) { delete p._bs; });
+  if (!quiet) kvSet('bld', blds.length ? { items: items, src: bldSrc } : null);
+}
+function drawBlds(vx0, vx1, vy0, vy1) {
+  if (!bldOn || !blds.length) return;
+  g.lineWidth = 1; g.strokeStyle = '#fde047'; g.fillStyle = 'rgba(180,83,9,0.55)';
+  var small = view.s < 0.15; g.beginPath();
+  for (var i = 0; i < blds.length; i++) {
+    var b = blds[i]; if (b.bb[2] < vx0 || b.bb[0] > vx1 || b.bb[3] < vy0 || b.bb[1] > vy1) continue;
+    if (small && (b.bb[2] - b.bb[0]) * view.s < 1.5) { g.rect(X(b.c[0]), Y(b.c[1]), 1.5, 1.5); continue; }
+    var a = b.a; for (var j = 0; j < a.length; j += 2) { var px = X(a[j]), py = Y(a[j + 1]); if (j) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath();
+  }
+  g.fill(); g.stroke();
+}
+function bStat(p) {
+  if (!blds.length) return null; if (p._bs) return p._bs;
+  var ox = p.bb[0], oy = p.bb[1], P = [], a = p.pts, i; for (i = 0; i < a.length; i += 2) P.push([a[i] - ox, a[i + 1] - oy]);
+  var pieces = (p.cutm || []).map(function (rg) { return rg.map(function (c) { return [c[0] - ox, c[1] - oy]; }); });
+  var st = { n: 0, area: 0, nc: 0, areaC: 0, list: [] };
+  blds.forEach(function (b) {
+    if (b.bb[2] < p.bb[0] || b.bb[0] > p.bb[2] || b.bb[3] < p.bb[1] || b.bb[1] > p.bb[3]) return;
+    var B = []; for (var j = 0; j < b.a.length; j += 2) B.push([b.a[j] - ox, b.a[j + 1] - oy]);
+    var ia = interArea(B, P) * b.co2; if (ia < 0.5) return;
+    var ic = 0; pieces.forEach(function (pc) { if (pc.length > 2) ic += interArea(B, pc) * b.co2; });
+    if (pip(p, b.c[0], b.c[1])) st.n++;
+    st.area += ia; st.areaC += ic; if (ic > 1) st.nc++;
+    st.list.push({ ar: b.ar, ia: ia, ic: ic });
+  });
+  return (p._bs = st);
+}
+function bldSheet(p) {
+  if (!blds.length) return '';
+  var s = bStat(p), h = '<div class="kv"><div><small>Nhà trong thửa (đếm theo tâm)</small><b>' + s.n + ' nhà</b></div><div><small>DT xây dựng trong thửa</small>' + f1(s.area) + ' m²' + (p.dtNhan ? ' (' + Math.round(s.area / (p.dtNhan) * 100) + '%)' : '') + '</div>';
+  if (p.cutm && p.cutm.length) h += '<div><small>Nhà vướng thu hồi</small><b>' + s.nc + ' nhà</b></div><div><small>DT nhà trong phần thu hồi</small>' + f1(s.areaC) + ' m²</div>';
+  return h + '</div><div class="sub" style="font-size:11px">Nhà lấy từ ' + esc(bldSrc || 'dữ liệu nạp vào') + ' – là dữ liệu ước lượng từ ảnh, cần đối chiếu hiện trường.</div>';
+}
+function ringsOfGeom(gm, out) {
+  if (!gm) return; var t = gm.type, c = gm.coordinates;
+  if (t === 'Polygon') { if (c && c[0]) out.push(c[0]); }
+  else if (t === 'MultiPolygon') (c || []).forEach(function (pl) { if (pl && pl[0]) out.push(pl[0]); });
+  else if (t === 'GeometryCollection') (gm.geometries || []).forEach(function (q) { ringsOfGeom(q, out); });
+}
+function flatRing(r) {
+  var n = r.length; if (n > 1 && r[0][0] === r[n - 1][0] && r[0][1] === r[n - 1][1]) n--; if (n < 3) return null;
+  var f = []; for (var i = 0; i < n; i++) { f.push(Math.round(r[i][0] * 1e7) / 1e7, Math.round(r[i][1] * 1e7) / 1e7); } return f;
+}
+var bldPend = null;
+function bframeStart() {
+  closeDlg(); tool = { mode: 'bframe', pts: [], color: lastColor }; sel = null; selPin = null; selShape = null; hideSheet();
+  $('mbar').classList.remove('hide'); document.body.classList.add('tl', 'tsplit'); $('tSave').textContent = 'Chọn file nhà';
+  Array.prototype.forEach.call($('mbar').querySelectorAll('[data-m]'), function (b) { b.classList.remove('on'); }); toolHud(); draw();
+}
+function bframeDone() {
+  var d = derive(); if (tool.pts.length < 2 || d.length < 4) { toast('Chạm đủ 2 góc của khung'); return; }
+  var xs = d.map(function (c) { return c[0]; }), ys = d.map(function (c) { return c[1]; });
+  bldPend = [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)];
+  toolStop(); $('fBld').click();
+}
+function bldBound() {
+  if (bldPend) { var bp = bldPend; bldPend = null; return bp; }   // khung lọc (lon/lat): vùng gói thửa + 500 m; chưa có gói thì khung nhìn ±2 km
+  var x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+  if (pkg && pkg.parcels.length) pkg.parcels.forEach(function (p) { x0 = Math.min(x0, p.bb[0]); x1 = Math.max(x1, p.bb[2]); y0 = Math.min(y0, p.bb[1]); y1 = Math.max(y1, p.bb[3]); });
+  else { x0 = view.cx - 2000; x1 = view.cx + 2000; y0 = view.cy - 2000; y1 = view.cy + 2000; }
+  var a = unmerc(x0 - 500, y0 - 500), b = unmerc(x1 + 500, y1 + 500); return [a[0], a[1], b[0], b[1]];
+}
+function bldRead(f, bound, prog) {   // đọc .geojson / .geojsonl / .json / .gz (từng đoạn, lọc theo khung ngay khi đọc)
+  var items = [], total = 0, tail = '', MAXN = 300000;
+  var inb = function (f2) { var lx = 0, ly = 0, n = f2.length / 2; for (var i = 0; i < n; i++) { lx += f2[2 * i]; ly += f2[2 * i + 1]; } lx /= n; ly /= n; return lx >= bound[0] && lx <= bound[2] && ly >= bound[1] && ly <= bound[3]; };
+  var addFeat = function (ft) { total++; var rs = []; ringsOfGeom(ft && (ft.geometry || ft), rs); rs.forEach(function (r) { var f2 = flatRing(r); if (f2 && inb(f2) && items.length < MAXN) items.push(f2); }); };
+  var line = function (ln) { ln = ln.trim(); if (!ln) return; if (ln.charAt(ln.length - 1) === ',') ln = ln.slice(0, -1); if (ln.charAt(0) !== '{') return; try { var o = JSON.parse(ln); if (o.type === 'FeatureCollection') (o.features || []).forEach(addFeat); else addFeat(o); } catch (e) { } };
+  var gz = /\.gz$/i.test(f.name);
+  return f.slice(0, 2).arrayBuffer().then(function (ab) {
+    var u = new Uint8Array(ab); gz = gz || (u[0] === 0x1f && u[1] === 0x8b);
+    if (gz && typeof DecompressionStream === 'undefined') throw new Error('Trình duyệt chưa giải nén được .gz – hãy giải nén file trên máy tính rồi nạp lại');
+    var st = f.stream(); if (gz) st = st.pipeThrough(new DecompressionStream('gzip'));
+    var rd = st.getReader(), dec = new TextDecoder(), first = true, whole = false, buf = '';
+    var step = function () {
+      return rd.read().then(function (r) {
+        if (r.done) { if (whole) { try { var o = JSON.parse(buf); (o.features || [o]).forEach(addFeat); } catch (e) { throw new Error('File GeoJSON không đọc được'); } } else line(tail); return; }
+        var t = dec.decode(r.value, { stream: true });
+        if (first) { first = false; var h = t.slice(0, 400); whole = /^\s*\{/.test(h) && /"features"\s*:\s*\[/.test(h) && !/\n\s*\{\s*"type"\s*:\s*"Feature"/.test(t.slice(0, 20000)); }
+        if (whole) buf += t; else { t = tail + t; var ls = t.split('\n'); tail = ls.pop(); ls.forEach(line); }
+        if (prog) prog(items.length, total); return step();
+      });
+    };
+    return step();
+  }).then(function () { return { items: items, total: total }; });
+}
+function bldDialog() {
+  var h = '<h3>Lớp nhà</h3><p style="font-size:13px">' + (blds.length ? 'Đang có <b>' + blds.length + '</b> nhà' + (bldSrc ? ' · ' + esc(bldSrc) : '') + '.' : 'Chưa có dữ liệu nhà.') + ' Nhà là dữ liệu ước lượng từ ảnh/bản đồ cộng đồng (không phải hiện trạng pháp lý) – chỉ dùng để tham khảo và đối chiếu hiện trường.</p>';
+  h += '<label style="display:block;padding:6px 0"><input type="checkbox" id="bOn"' + (bldOn ? ' checked' : '') + '> Hiện lớp nhà trên bản đồ</label>';
+  h += '<button id="bFrame" class="pri">Chọn khung trên bản vẽ → nạp nhà trong khung</button><button id="bFile">Nạp file (theo vùng gói thửa)</button><button id="bOsm">Tải nhà từ OpenStreetMap (khung nhìn hiện tại)</button>';
+  if (blds.length) h += '<button id="bCsv">Thống kê nhà theo thửa (CSV)</button><button id="bDel" class="warn">Xóa lớp nhà</button>';
+  h += '<button id="bNo" class="pri">Đóng</button><p style="font-size:11px;color:#9aa0b8">Microsoft Global ML Building Footprints: tải ô (tile) tỉnh/huyện từ GitHub microsoft/GlobalMLBuildingFootprints. App chỉ giữ nhà nằm trong vùng gói thửa (+500 m) để nhẹ máy. Khuyên dùng "Chọn khung trên bản vẽ": chạm 2 góc khung, chỉ nhà trong khung được thêm vào (có thể làm nhiều khung, nhà được bổ sung dần).</p>';
+  dialog(h);
+  $('bNo').onclick = closeDlg; $('bOn').onchange = function () { bldOn = this.checked; draw(); };
+  $('bFile').onclick = function () { bldPend = null; $('fBld').click(); };
+  $('bFrame').onclick = bframeStart;
+  $('bOsm').onclick = bldOsm;
+  if ($('bCsv')) $('bCsv').onclick = bldCsv;
+  if ($('bDel')) $('bDel').onclick = function () { if (confirm('Xóa lớp nhà khỏi dự án này?')) { bldSet([], ''); closeDlg(); draw(); if (sel) showSheet(); } };
+}
+function bldFinish(items, src, total) {
+  if (!items.length) { dialog('<h3>Lớp nhà</h3><p style="font-size:13px">Không có nhà nào nằm trong vùng gói thửa (đã đọc ' + total + ' đối tượng). Kiểm tra: file có đúng khu vực (tile) không, và đã nạp gói thửa chưa.</p><button id="bNo" class="pri">Đóng</button>'); $('bNo').onclick = closeDlg; return; }
+  var add = bldAdd(items, src); bldOn = true; closeDlg(); draw(); if (sel) showSheet(); toast('Đã bổ sung ' + add + ' nhà (tổng ' + blds.length + ')');
+}
+$('fBld').onchange = function () {
+  var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+  var bound = bldBound(); dialog('<h3>Đang đọc file nhà…</h3><p id="bPr" style="font-size:13px">0</p>');
+  bldRead(f, bound, function (n, t) { var e = $('bPr'); if (e) e.textContent = 'Đã đọc ' + t + ' đối tượng · giữ ' + n + ' nhà'; })
+    .then(function (r) { bldFinish(r.items, 'file ' + f.name, r.total); })
+    .catch(function (e) { dialog('<h3>Lớp nhà</h3><p style="font-size:13px">Không đọc được: ' + esc(e.message || e) + '</p><button id="bNo" class="pri">Đóng</button>'); $('bNo').onclick = closeDlg; });
+};
+function bldOsm() {
+  var a = unmerc(wx(0), wy(H)), b = unmerc(wx(W), wy(0));   // [lon0,lat0] góc dưới trái; [lon1,lat1] góc trên phải
+  if (b[0] - a[0] > 0.03 || b[1] - a[1] > 0.03) { toast('Khung nhìn quá rộng – hãy phóng to hơn (≤ ~3 km)'); return; }
+  dialog('<h3>Đang tải nhà từ OpenStreetMap…</h3>');
+  var q = '[out:json][timeout:30];way["building"](' + a[1] + ',' + a[0] + ',' + b[1] + ',' + b[0] + ');out geom;';
+  fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+    .then(function (r) { if (!r.ok) throw new Error('Máy chủ trả lỗi ' + r.status); return r.json(); })
+    .then(function (j) {
+      var items = []; (j.elements || []).forEach(function (e) { if (e.type !== 'way' || !e.geometry) return; var r = e.geometry.map(function (p) { return [p.lon, p.lat]; }), f2 = flatRing(r); if (f2) items.push(f2); });
+      if (!items.length) { toast('OpenStreetMap chưa có nhà trong khung nhìn này'); closeDlg(); return; }
+      bldFinish(items, 'OpenStreetMap (khung nhìn ' + new Date().toISOString().slice(0, 10) + ')', items.length);
+    })
+    .catch(function (e) { dialog('<h3>Lớp nhà</h3><p style="font-size:13px">Không tải được từ OpenStreetMap (' + esc(e.message || e) + '). Cần có mạng; có thể thử lại sau.</p><button id="bNo" class="pri">Đóng</button>'); $('bNo').onclick = closeDlg; });
+}
+function bldCsv() {
+  if (!pkg) { toast('Chưa có gói thửa'); return; }
+  var t = '\ufeffTờ,Thửa,DT nhãn (m2),Thu hồi (m2),Số nhà (tâm trong thửa),DT nhà trong thửa (m2),Số nhà vướng thu hồi,DT nhà trong thu hồi (m2)\r\n';
+  pkg.parcels.forEach(function (p) { var s = bStat(p); if (!s || !s.list.length) return; t += [p.to || '', p.thua || p.id, f1(p.dtNhan), f1(p.dtThuHoi), s.n, f1(s.area), s.nc, f1(s.areaC)].join(',') + '\r\n'; });
+  saveBlob(new Blob([t], { type: 'text/csv' }), 'nha_theo_thua.csv');
+}
+$('mBld').onclick = function () { $('menu').classList.add('hide'); bldDialog(); };
 
 // ---------------------------------------------------------------- so sánh bản đồ (thanh trượt)
 var CMPV = { sat: 'Ảnh vệ tinh', osm: 'Bản đồ nền', cad: 'Bản vẽ CAD', cad2: 'Bản vẽ thứ hai', before: 'Chưa thu hồi', after: 'Đã thu hồi' };
@@ -434,6 +587,7 @@ function toolHud() {
     else if (n < 2) t = tool.mode === 'rect' ? 'Chạm góc đối diện' : 'Chạm điểm trên đường tròn';
     else t = tool.mode === 'rect' ? 'Chu vi <b>' + fm(lenOf(dp, true)) + '</b> · Diện tích <b>' + fa(areaOf(dp)) + '</b>' : 'Bán kính <b>' + fm(hav(tool.pts[0], tool.pts[1])) + '</b> · Diện tích <b>' + fa(areaOf(dp)) + '</b>';
   }
+  else if (tool.mode === 'bframe') t = n < 2 ? 'Khung lấy nhà: chạm ' + (n ? 'góc đối diện' : '2 góc đối diện của khung') + ' (chạm lại để chọn khung khác)' : 'Khung <b>' + fa(areaOf(derive())) + '</b>. Bấm <b>Chọn file nhà</b> để lấy nhà trong khung này';
   else if (tool.mode === 'text') t = 'Chạm vào bản đồ nơi cần đặt chữ';
   else if (!n) t = tool.mode === 'poly' ? 'Chạm lên bản đồ để chấm các đỉnh của vùng' : 'Chạm lên bản đồ để chấm các điểm của đường';
   else if (tool.mode === 'poly') t = 'Chu vi <b>' + fm(lenOf(tool.pts, true)) + '</b>' + (n >= 3 ? ' · Diện tích <b>' + fa(areaOf(tool.pts)) + '</b>' : ' · cần thêm ' + (3 - n) + ' điểm');
@@ -441,7 +595,7 @@ function toolHud() {
   $('mHud').innerHTML = t;
 }
 function derive() {   // điểm (kinh, vĩ) của hình đang vẽ: chữ nhật / tròn suy ra từ 2 điểm chạm
-  var a = tool.pts; if (tool.mode === 'rect' && a.length > 1) { var m0 = merc(a[0][0], a[0][1]), m1 = merc(a[1][0], a[1][1]); return [unmerc(m0[0], m0[1]), unmerc(m1[0], m0[1]), unmerc(m1[0], m1[1]), unmerc(m0[0], m1[1])]; }
+  var a = tool.pts; if ((tool.mode === 'rect' || tool.mode === 'bframe') && a.length > 1) { var m0 = merc(a[0][0], a[0][1]), m1 = merc(a[1][0], a[1][1]); return [unmerc(m0[0], m0[1]), unmerc(m1[0], m0[1]), unmerc(m1[0], m1[1]), unmerc(m0[0], m1[1])]; }
   if (tool.mode === 'circ' && a.length > 1) { var c = merc(a[0][0], a[0][1]), e = merc(a[1][0], a[1][1]), r = Math.hypot(e[0] - c[0], e[1] - c[1]), o = []; for (var i = 0; i < 48; i++) { var t = i / 48 * 2 * Math.PI; o.push(unmerc(c[0] + r * Math.cos(t), c[1] + r * Math.sin(t))); } return o; }
   return a;
 }
@@ -460,7 +614,7 @@ function snapW(px, py) {
 function toolAdd(px, py) {
   if (tool.mode === 'merge') { mergeToggle(px, py); return; }
   var sp0 = snapW(px, py), x = sp0[0], y = sp0[1];
-  if ((tool.mode === 'rect' || tool.mode === 'circ') && tool.pts.length >= 2) tool.pts = [];
+  if ((tool.mode === 'rect' || tool.mode === 'circ' || tool.mode === 'bframe') && tool.pts.length >= 2) tool.pts = [];
   if (tool.mode === 'text') { tool.pts = [unmerc(x, y)]; toolHud(); draw(); toolSave(); return; }
   tool.pts.push(unmerc(x, y)); toolHud(); draw();
 }
@@ -477,6 +631,7 @@ function textSave() {
 function toolSave() {
   if (!tool) return; if (tool.mode === 'split') { splitPreview(); return; } if (tool.mode === 'merge') { mergePreview(); return; }
   if (tool.mode === 'text') { textSave(); return; }
+  if (tool.mode === 'bframe') { bframeDone(); return; }
   var poly = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ', n = tool.pts.length, pp = derive();
   if ((tool.mode === 'rect' || tool.mode === 'circ') && n < 2) { toast('Chưa đủ điểm để lưu'); return; }
   if (pp.length < (poly ? 3 : 2)) { toast('Chưa đủ điểm để lưu'); return; }
@@ -518,7 +673,7 @@ function drawShapes() {
   if (tool && tool.parcel) { var qa = tool.parcel.pts; g.beginPath(); for (var qi = 0; qi < qa.length; qi += 2) { var qx = X(qa[qi]), qy = Y(qa[qi + 1]); if (qi) g.lineTo(qx, qy); else g.moveTo(qx, qy); } g.closePath(); g.fillStyle = '#facc1530'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3; g.stroke(); }
   if (tool && tool.cuts && tool.cuts.length) { tool.cuts.forEach(function (c) { pathLL(c, false); g.strokeStyle = '#f43f5e'; g.lineWidth = 3; g.setLineDash([7, 5]); g.stroke(); g.setLineDash([]); }); }
   if (tool && tool.pts.length) {
-    var poly2 = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ', dpv = derive(); pathLL(dpv, poly2 && dpv.length > 2);
+    var poly2 = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ' || tool.mode === 'bframe', dpv = derive(); pathLL(dpv, poly2 && dpv.length > 2);
     if (poly2 && dpv.length > 2) { g.fillStyle = '#f9731633'; g.fill(); }
     g.strokeStyle = '#fb923c'; g.lineWidth = 2.5; g.setLineDash([7, 5]); g.stroke(); g.setLineDash([]);
     g.font = 'bold 11px -apple-system,sans-serif'; g.textAlign = 'center';
@@ -618,7 +773,7 @@ function showSheet() {
   if (e0.cccd || e0.addr) h += '<div class="sub">' + (e0.cccd ? 'CCCD ' + esc(e0.cccd) : '') + (e0.cccd && e0.addr ? ' · ' : '') + esc(e0.addr || '') + '</div>';
   h += '<div class="kv"><div><small>Loại đất</small>' + esc(p.loai || '-') + '</div><div><small>DT nhãn' + (p.split ? ' (tạm tính)' : '') + '</small>' + ap + f1(p.dtNhan) + ' m²</div>';
   h += '<div><small>Thu hồi' + (p.split ? ' (tạm tính)' : '') + '</small><b>' + ap + f1(p.dtThuHoi) + ' m²</b></div><div><small>Còn lại</small>' + ap + f1(p.dtConLai) + ' m²</div>';
-  h += '<div><small>DT theo ranh bản đồ' + (cmNow() ? ' (VN-2000)' : '') + '</small>' + f1(gA) + ' m²</div><div><small>Chu vi</small>' + f1(gP) + ' m</div></div>';
+  h += '<div><small>DT theo ranh bản đồ' + (cmNow() ? ' (VN-2000)' : '') + '</small>' + f1(gA) + ' m²</div><div><small>Chu vi</small>' + f1(gP) + ' m</div></div>' + bldSheet(p);
   h += '<div class="seg">' + ST.map(function (t, i) { return '<button data-s="' + i + '" class="' + (i === s ? 'on' : '') + '" style="background:' + COL[i] + (i === s ? '' : '55') + '">' + t + '</button>'; }).join('') + '</div>';
   h += '<textarea id="note" placeholder="Ghi chú hiện trường…">' + esc(noteOf(p)) + '</textarea>';
   h += '<div class="acts"><button id="aPhoto">&#128247; Chụp ảnh</button><button id="aGallery">&#128193; Ảnh từ máy</button></div><div class="acts"><button id="aPin">&#9873; Ghim vướng mắc</button><button id="aGo">&#10148; Chỉ đường</button><button id="aGg">&#127758; Google Maps</button></div>';
@@ -1747,7 +1902,7 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  var info = 'v38 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
+  var info = 'v40 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
   if (parcels.length <= 2 && consL.length >= 10) throw new Error('Chỉ dựng được ' + parcels.length + ' thửa trong khi có ' + consL.length + ' nhãn cần xét. ' + info + '. Hãy kiểm tra: "Ranh thửa" phải là layer chứa ranh các thửa (nhiều nét), KHÔNG phải layer ranh dự án; ranh dự án chọn ở dòng "Ranh thu hồi / dự án".');
   var ncut = 0, tcut = 0;
   if (regs.length && cm) {
@@ -1823,7 +1978,7 @@ function layerDialog(goCut) {
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
-  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v38</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v40</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
@@ -2135,7 +2290,8 @@ function demo() {
 // ---------------------------------------------------------------- khởi động
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 resize();
-Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf'), kvGet('dxfcfg')]).then(function (r) {
+Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf'), kvGet('dxfcfg'), kvGet('bld')]).then(function (r) {
+  if (r[9] && r[9].items) bldSet(r[9].items, r[9].src, true);
   hist = r[6] || []; dxf = r[7] || null; layerCfg = r[8] || null; edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
