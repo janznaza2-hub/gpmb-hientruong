@@ -176,7 +176,8 @@ function drawTiles() {
 var rq = 0; function scheduleDraw() { if (!rq) rq = requestAnimationFrame(function () { rq = 0; draw(); }); }
 function drawCut(p) {   // phần thửa nằm trong ranh thu hồi: tô đỏ cam đặc
   g.beginPath(); p.cutm.forEach(function (rg) { rg.forEach(function (m, i) { var px = X(m[0]), py = Y(m[1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); }); g.closePath(); });
-  g.globalAlpha = 0.6; g.fillStyle = '#f97316'; g.fill(); g.globalAlpha = 1;
+  g.globalAlpha = 0.22; g.fillStyle = '#f97316'; g.fill(); g.globalAlpha = 1;   // trong suốt để vẫn thấy màu trạng thái bên dưới
+  g.setLineDash([5, 4]); g.strokeStyle = '#fb923c'; g.lineWidth = 1.4; g.stroke(); g.setLineDash([]);
 }
 function drawScene() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0); var cadOn = cadView && dxf; g.fillStyle = cadOn ? '#000' : (base === 'none' ? '#1b2128' : '#202a33'); g.fillRect(0, 0, W, H);
@@ -192,8 +193,8 @@ function drawScene() {
     var s = stOf(p); if (!filt[s]) return; vis.push(p);
     g.beginPath(); var a = p.pts; for (var i = 0; i < a.length; i += 2) { var px = X(a[i]), py = Y(a[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath();
     var hasCut = cutMode !== 'off' && p.cutm && p.cutm.length;
-    if (cadOn) { g.globalAlpha = hasCut ? 0.1 : (s > 0 ? 0.35 : 0.3); g.fillStyle = s > 0 ? COL[s] : '#38bdf8'; g.fill(); g.globalAlpha = 1; g.strokeStyle = s > 0 ? COL[s] : '#38bdf8'; g.lineWidth = 1.6; g.stroke(); if (hasCut) drawCut(p); return; }   // tô cả thửa chưa kiểm kê để thấy thửa đã dựng
-    g.globalAlpha = hasCut ? 0.15 : (base === 'none' ? 0.7 : 0.5); g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke(); if (hasCut) drawCut(p);
+    if (cadOn) { g.globalAlpha = s > 0 ? 0.35 : 0.3; g.fillStyle = s > 0 ? COL[s] : '#38bdf8'; g.fill(); g.globalAlpha = 1; g.strokeStyle = s > 0 ? COL[s] : '#38bdf8'; g.lineWidth = 1.6; g.stroke(); if (hasCut) drawCut(p); return; }   // tô cả thửa chưa kiểm kê để thấy thửa đã dựng
+    g.globalAlpha = base === 'none' ? 0.7 : 0.5; g.fillStyle = COL[s]; g.fill(); g.globalAlpha = 1; g.strokeStyle = '#ffffffcc'; g.lineWidth = 1.2; g.stroke(); if (hasCut) drawCut(p);
   });
   drawBlds(vx0, vx1, vy0, vy1);
   if (sel && filt[stOf(sel)]) {
@@ -1141,12 +1142,31 @@ function lenVN(ll, cm) { var q = vnPts(ll, cm), t = 0; for (var i = 0; i < q.len
 function gAreaOf(rl) { if (rl.length < 3) return 0; var cm = cmNow(); return cm ? areaVN(rl, cm) : areaOf(rl); }
 function gLenOf(rl) { if (rl.length < 3) return 0; var cm = cmNow(); return cm ? lenVN(rl, cm) : lenOf(rl, true); }
 function googleUrl(ll) { return 'https://www.google.com/maps?q=' + ll[1].toFixed(6) + ',' + ll[0].toFixed(6); }
-function getCm() {   // kinh tuyến trục: lấy từ gói (máy tính xuất), nếu gói cũ thì hỏi một lần
+var PROV = [['An Giang',104.75],['Bạc Liêu',105],['Bắc Giang',107],['Bắc Kạn',106.5],['Bắc Ninh',105.5],['Bến Tre',105.75],['Bình Định',108.25],['Bình Dương',105.75],['Bình Phước',106.25],['Bình Thuận',108.5],['Bà Rịa - Vũng Tàu',107.75],['Cà Mau',104.5],['Cần Thơ',105],['Cao Bằng',105.75],['Đà Nẵng',107.75],['Đắk Lắk',108.5],['Đắk Nông',107.5],['Điện Biên',103],['Đồng Nai',107.75],['Đồng Tháp',105],['Gia Lai',108.5],['Hà Giang',105.5],['Hà Nam',105],['Hà Nội (gồm Hà Tây cũ)',105],['Hà Tĩnh',105.5],['Hải Dương',105.5],['Hải Phòng',105.75],['Hậu Giang',105],['Hòa Bình',106],['Hưng Yên',105.5],['Khánh Hòa',108.25],['Kiên Giang',104.5],['Kon Tum',107.5],['Lai Châu',103],['Lâm Đồng',107.75],['Lạng Sơn',107.25],['Lào Cai',104.75],['Long An',105.75],['Nam Định',105.5],['Nghệ An',104.75],['Ninh Bình',105],['Ninh Thuận',108.25],['Phú Thọ',104.75],['Phú Yên',108.5],['Quảng Bình',106],['Quảng Nam',107.75],['Quảng Ngãi',108],['Quảng Ninh',107.75],['Quảng Trị',106.25],['Sóc Trăng',105.5],['Sơn La',104],['Tây Ninh',105.5],['Thái Bình',105.5],['Thái Nguyên',106.5],['Thanh Hóa',105],['Thừa Thiên Huế',107],['Tiền Giang',105.75],['TP. Hồ Chí Minh',105.75],['Trà Vinh',105.5],['Tuyên Quang',106],['Vĩnh Long',105.5],['Vĩnh Phúc',105],['Yên Bái',104.75]];
+function noAcc(t) { return String(t).toLowerCase().replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function cmDialog() {   // chọn tỉnh để lấy kinh tuyến trục VN-2000 (bảng theo văn bản gốc); trả Promise<số|null>
+  return new Promise(function (res) {
+    var ov = document.createElement('div'); ov.id = 'cmDlg'; ov.style.cssText = 'position:fixed;inset:0;z-index:40;background:#000b;display:flex;align-items:flex-end;justify-content:center';
+    var h = '<div class="mbox"><div class="mhead"><h3>Chọn tỉnh / thành phố</h3><button class="xbtn" id="cmX" aria-label="Đóng">&#10005;</button></div><p style="margin:0">Dùng để đổi tọa độ VN-2000 chính xác (kinh tuyến trục theo tỉnh). Chọn tỉnh <b>cũ</b> nơi dự án nằm (trước sáp nhập).</p>';
+    h += '<input id="cmQ" placeholder="Gõ tên tỉnh để lọc…" style="width:100%;padding:11px;border-radius:10px;border:0;background:#ffffff14;color:var(--tx);font-size:16px"><div id="cmL" class="mgrid" style="grid-template-columns:repeat(2,1fr);max-height:46vh;overflow:auto"></div>';
+    h += '<div style="display:flex;gap:8px;align-items:center"><span style="font-size:13px;color:var(--mut)">Hoặc nhập số độ:</span><input id="cmN" inputmode="decimal" placeholder="105.5" style="flex:1;padding:10px;border-radius:10px;border:0;background:#ffffff14;color:var(--tx);font-size:16px"><button id="cmOk">Dùng</button></div></div>';
+    ov.innerHTML = h; document.body.appendChild(ov);
+    var done = function (v) { ov.remove(); res(v); };
+    var fill = function (q) {
+      var L = ov.querySelector('#cmL'), k = noAcc(q || ''); L.innerHTML = '';
+      PROV.forEach(function (p) { if (k && noAcc(p[0]).indexOf(k) < 0) return; var b = document.createElement('button'); b.className = 'tile'; b.style.minHeight = '54px'; b.innerHTML = '<span><b>' + p[0] + '</b><br><small style="color:var(--mut)">' + p[1] + '°</small></span>'; b.onclick = function () { done(p[1]); }; L.appendChild(b); });
+      if (!L.children.length) L.innerHTML = '<p style="grid-column:1/-1">Không có tỉnh nào khớp.</p>';
+    };
+    fill(''); ov.querySelector('#cmQ').oninput = function () { fill(this.value); };
+    ov.querySelector('#cmX').onclick = function () { done(null); };
+    ov.querySelector('#cmOk').onclick = function () { var n = parseFloat(String(ov.querySelector('#cmN').value).replace(',', '.')); if (n > 100 && n < 112) done(n); else toast('Nhập số độ từ 100 đến 112'); };
+  });
+}
+function getCm() {   // kinh tuyến trục: lấy từ gói (máy tính xuất), nếu gói cũ thì cho chọn tỉnh một lần
   if (pkg && pkg.cm) { cmKnown = +pkg.cm; return Promise.resolve(+pkg.cm); }
   return kvGet('cm').then(function (v) {
     if (v) { cmKnown = +v; return +v; }
-    var a = prompt('Nhập kinh tuyến trục VN-2000 của tỉnh (độ). Ví dụ: Bắc Ninh 105.5, Hà Nội 105, Hải Phòng 105.75, Quảng Ninh 107.75', '105.5'), n = a ? parseFloat(String(a).replace(',', '.')) : NaN;
-    if (!(n > 100 && n < 112)) return null; kvSet('cm', n); cmKnown = n; return n;
+    return cmDialog().then(function (n) { if (!(n > 100 && n < 112)) return null; kvSet('cm', n); cmKnown = n; return n; });
   });
 }
 function vnStr(c, cm) { var r = VN.fromWgs(c[1], c[0], cm); return { x: r.x.toFixed(3), y: r.y.toFixed(3) }; }
@@ -1600,6 +1620,7 @@ function dxfDialog() {
 }
 $('fDxf').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (f) dxfOpen(f); };
 $('mCmp').onclick = function () { $('menu').classList.add('hide'); cmpStart(); };
+$('mCm').onclick = function () { $('menu').classList.add('hide'); cmDialog().then(function (n) { if (n > 100 && n < 112) { kvSet('cm', n); cmKnown = n; toast('Kinh tuyến trục: ' + n + '°'); } }); };
 $('mView').onclick = function () { $('menu').classList.add('hide'); setCad(!cadView); toast(cadView ? 'Xem như bản vẽ gốc (nền đen)' : 'Xem trên bản đồ nền'); };
 $('mDxf').onclick = function () { $('menu').classList.add('hide'); dxfDialog(); };
 $('mProj').onclick = function () { $('menu').classList.add('hide'); projDialog(); };
@@ -1941,7 +1962,7 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  var info = 'v42 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
+  var info = 'v43 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
   if (parcels.length <= 2 && consL.length >= 10) throw new Error('Chỉ dựng được ' + parcels.length + ' thửa trong khi có ' + consL.length + ' nhãn cần xét. ' + info + '. Hãy kiểm tra: "Ranh thửa" phải là layer chứa ranh các thửa (nhiều nét), KHÔNG phải layer ranh dự án; ranh dự án chọn ở dòng "Ranh thu hồi / dự án".');
   var ncut = 0, tcut = 0;
   if (regs.length && cm) {
@@ -2017,7 +2038,7 @@ function layerDialog(goCut) {
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
-  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v42</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v43</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');

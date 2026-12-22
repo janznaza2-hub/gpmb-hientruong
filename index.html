@@ -58,22 +58,34 @@
 
 <div id="menu" class="hide">
   <div class="mbox">
-    <h3>GPMB Hiện trường</h3>
-    <button id="mProj">Dự án trên máy (nhiều dự án)…</button>
-    <button id="mCut">Tính diện tích thu hồi từ bản vẽ…</button>
-    <button id="mView">Chế độ xem: bản vẽ gốc / bản đồ nền</button>
-    <button id="mBld">Lớp nhà (Microsoft / OpenStreetMap)…</button>
-    <button id="mCmp">So sánh bản đồ (thanh trượt)…</button>
-    <button id="mDxf">Bản vẽ nền: mở DXF / DWG / DGN…</button>
-    <button id="mLoad">Nạp gói dữ liệu từ máy tính…</button>
-    <button id="mUrl">Nạp gói từ đường dẫn (link)…</button>
-    <button id="mSync">Đồng bộ trực tuyến (nhiều người)…</button>
-    <button id="mSend" class="pri">Gửi kết quả về máy tính (file)</button>
-    <button id="mHist">Nhật ký thay đổi / hoàn tác</button>
-    <button id="mPins">Danh sách điểm vướng mắc</button>
-    <button id="mDemo">Dữ liệu mẫu để thử</button>
-    <button id="mClear" class="warn">Xóa toàn bộ dữ liệu trên máy</button>
-    <button id="mClose">Đóng</button>
+    <div class="mhead"><h3>GPMB Hiện trường</h3><button id="mClose" class="xbtn" aria-label="Đóng">&#10005;</button></div>
+    <div class="msec">Dữ liệu</div>
+    <div class="mgrid">
+      <button class="tile" id="mProj"><i>&#128193;</i><span>Dự án</span></button>
+      <button class="tile" id="mLoad"><i>&#128229;</i><span>Nạp gói từ máy</span></button>
+      <button class="tile" id="mUrl"><i>&#128279;</i><span>Nạp từ link</span></button>
+    </div>
+    <button class="tile wide pri" id="mSend"><i>&#128228;</i><span>Gửi kết quả về máy tính</span></button>
+    <div class="msec">Bản vẽ &amp; bản đồ</div>
+    <div class="mgrid">
+      <button class="tile" id="mCut"><i>&#128208;</i><span>Tính thu hồi từ bản vẽ</span></button>
+      <button class="tile" id="mDxf"><i>&#128506;</i><span>Mở DXF / DWG / DGN</span></button>
+      <button class="tile" id="mView"><i>&#128065;</i><span>Bản vẽ gốc / bản đồ nền</span></button>
+      <button class="tile" id="mCmp"><i>&#8660;</i><span>So sánh bản đồ</span></button>
+      <button class="tile" id="mBld"><i>&#127968;</i><span>Lớp nhà</span></button>
+      <button class="tile" id="mCm"><i>&#129517;</i><span>Kinh tuyến trục (tỉnh)</span></button>
+    </div>
+    <div class="msec">Làm việc nhóm &amp; theo dõi</div>
+    <div class="mgrid">
+      <button class="tile" id="mSync"><i>&#9729;</i><span>Đồng bộ trực tuyến</span></button>
+      <button class="tile" id="mHist"><i>&#128337;</i><span>Nhật ký / hoàn tác</span></button>
+      <button class="tile" id="mPins"><i>&#128681;</i><span>Điểm vướng mắc</span></button>
+    </div>
+    <div class="msec">Khác</div>
+    <div class="mgrid two">
+      <button class="tile" id="mDemo"><i>&#129514;</i><span>Dữ liệu mẫu để thử</span></button>
+      <button class="tile warn" id="mClear"><i>&#128465;</i><span>Xóa dữ liệu trên máy</span></button>
+    </div>
     <p id="mInfo"></p>
     <input id="fLoad" type="file" accept=".json,.gpmb,application/json" hidden>
   </div>
