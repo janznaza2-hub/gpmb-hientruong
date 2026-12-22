@@ -380,7 +380,7 @@ $('mBld').onclick = function () { $('menu').classList.add('hide'); bldDialog(); 
 var CMPV = { sat: 'Ảnh vệ tinh', osm: 'Bản đồ nền', cad: 'Bản vẽ CAD', cad2: 'Bản vẽ thứ hai', before: 'Chưa thu hồi', after: 'Đã thu hồi' };
 function cmpCfg(v) {
   var cfg = { base: base, cad: cadView, dxf: dxf, pkg: pkg, cut: 'on' };
-  if (v === 'sat' || v === 'osm') { cfg.base = v; cfg.cad = false; }
+  if (v === 'sat' || v === 'osm' || v.indexOf('wb:') === 0) { cfg.base = v; cfg.cad = false; }
   else if (v === 'cad') { cfg.cad = true; }
   else if (v === 'cad2') { cfg.cad = true; cfg.dxf = dxf2; cfg.pkg = null; }
   else if (v === 'before') { cfg.cut = 'off'; if (cfg.base === 'none') cfg.base = 'sat'; cfg.cad = false; }
@@ -527,14 +527,48 @@ function applyCmpMode() {
   else if (m === 'pdiff') { if (!pkg) { $('cmpInfo').textContent = 'Cần mở một gói thửa trước.'; } else if (!pdiff) { $('cmpInfo').textContent = 'Chọn file gói thứ hai (.json)…'; $('fPkg2').click(); } else pdiffSummary(); }
 }
 function cmpStop() { cmp.on = false; chg = null; pdiff = null; document.body.classList.remove('cmp'); $('cmpBar').classList.add('hide'); $('cmpPanel').classList.add('hide'); draw(); }
+
+// ---------------------------------------------------------------- ảnh vệ tinh lưu trữ theo ngày (Esri World Imagery Wayback)
+var WBCFG = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json', wbList = null;
+function wbLoad() {
+  if (wbList) return Promise.resolve(wbList);
+  return fetch(WBCFG).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
+    var a = Object.keys(j).map(function (k) {
+      var it = j[k] || {}, m = /(\d{4}-\d{2}-\d{2})/.exec(String(it.itemTitle || it.releaseDateLabel || '')), d = m ? m[1] : (it.releaseDatetime ? new Date(+it.releaseDatetime).toISOString().slice(0, 10) : '');
+      var u = String(it.itemURL || '').replace('{level}', '{z}').replace('{row}', '{y}').replace('{col}', '{x}').replace('{releaseNum}', k);
+      if (u.indexOf('{z}') < 0) u = 'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/' + k + '/{z}/{y}/{x}';
+      return { k: k, d: d, u: u };
+    }).filter(function (e) { return e.d; }).sort(function (x, y) { return x.d < y.d ? 1 : x.d > y.d ? -1 : 0; });
+    if (!a.length) throw new Error('danh sách rỗng'); wbList = a; return a;
+  });
+}
+function wbUse(e, which) {
+  var key = 'wb:' + e.k; SRC[key] = { u: e.u, a: 'Ảnh: Esri Wayback ' + e.d }; CMPV[key] = 'Ảnh vệ tinh ' + e.d;
+  cmp[which] = key; fillCmpSel(); draw();
+}
+function wbDialog(which) {
+  dialog('<h3>Ảnh vệ tinh theo ngày</h3><p id="wbMsg" style="font-size:13px">Đang tải danh sách các lần chụp (cần có mạng)…</p>');
+  wbLoad().then(function (a) {
+    var seen = {}, opts = a.filter(function (e) { if (seen[e.d]) return false; seen[e.d] = 1; return true; });
+    var h = '<h3>Ảnh vệ tinh theo ngày</h3><p style="font-size:13px">Chọn ngày phát hành ảnh lưu trữ. Nhiều bản phát hành có thể giống nhau tại khu vực của bạn – thử các ngày cách nhau vài tháng đến vài năm. Ngày là ngày phát hành, không phải ngày chụp.</p><select id="wbSel" style="width:100%;font-size:16px;padding:8px">';
+    opts.forEach(function (e) { h += '<option value="' + e.k + '">' + e.d + '</option>'; });
+    h += '</select><button id="wbOk" class="pri">Dùng ảnh này</button><button id="wbNo">Hủy</button>';
+    dialog(h); $('wbNo').onclick = function () { closeDlg(); fillCmpSel(); };
+    $('wbOk').onclick = function () { var k = $('wbSel').value, e = a.filter(function (x) { return x.k === k; })[0]; closeDlg(); wbUse(e, which); };
+  }).catch(function (e) {
+    dialog('<h3>Ảnh vệ tinh theo ngày</h3><p style="font-size:13px">Không tải được danh sách (' + esc(e.message || e) + '). Cần có mạng và nguồn Esri Wayback truy cập được.</p><button id="wbNo" class="pri">Đóng</button>'); $('wbNo').onclick = function () { closeDlg(); fillCmpSel(); };
+  });
+}
 function fillCmpSel() {
   ['cmpSelA', 'cmpSelB'].forEach(function (id, i) {
     var el = $(id), cur = i ? cmp.B : cmp.A; el.innerHTML = '';
-    Object.keys(CMPV).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = CMPV[k] + ((k === 'cad' && !dxf) || (k === 'cad2' && !dxf2) ? ' (chưa có)' : '') + ((k === 'before' || k === 'after') && !(pkg && pkg.parcels) ? ' (chưa có thửa)' : ''); el.appendChild(o); });
-    el.value = cur;
+    Object.keys(CMPV).forEach(function (k) { if (k === 'wbpick') return; var o = document.createElement('option'); o.value = k; o.textContent = CMPV[k] + ((k === 'cad' && !dxf) || (k === 'cad2' && !dxf2) ? ' (chưa có)' : '') + ((k === 'before' || k === 'after') && !(pkg && pkg.parcels) ? ' (chưa có thửa)' : ''); el.appendChild(o); });
+    var o2 = document.createElement('option'); o2.value = 'wbpick'; o2.textContent = '＋ Ảnh vệ tinh lưu trữ theo ngày…'; el.appendChild(o2);
+    el.value = CMPV[cur] ? cur : 'sat';
   });
 }
 function cmpPick(which, v) {
+  if (v === 'wbpick') { wbDialog(which); return; }
   if (v === 'cad2' && !dxf2) { cmp.second = which; $('fDxf2').click(); fillCmpSel(); return; }
   if (v === 'cad' && !dxf) { toast('Chưa có bản vẽ nền. Mở DXF/DWG ở menu trước'); fillCmpSel(); return; }
   cmp[which] = v; draw();
@@ -1907,7 +1941,7 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  var info = 'v41 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
+  var info = 'v42 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
   if (parcels.length <= 2 && consL.length >= 10) throw new Error('Chỉ dựng được ' + parcels.length + ' thửa trong khi có ' + consL.length + ' nhãn cần xét. ' + info + '. Hãy kiểm tra: "Ranh thửa" phải là layer chứa ranh các thửa (nhiều nét), KHÔNG phải layer ranh dự án; ranh dự án chọn ở dòng "Ranh thu hồi / dự án".');
   var ncut = 0, tcut = 0;
   if (regs.length && cm) {
@@ -1983,7 +2017,7 @@ function layerDialog(goCut) {
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
-  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v41</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v42</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
