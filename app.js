@@ -1961,7 +1961,7 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  var info = 'v44 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
+  var info = 'v46 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
   if (parcels.length <= 2 && consL.length >= 10) throw new Error('Chỉ dựng được ' + parcels.length + ' thửa trong khi có ' + consL.length + ' nhãn cần xét. ' + info + '. Hãy kiểm tra: "Ranh thửa" phải là layer chứa ranh các thửa (nhiều nét), KHÔNG phải layer ranh dự án; ranh dự án chọn ở dòng "Ranh thu hồi / dự án".');
   var ncut = 0, tcut = 0;
   if (regs.length && cm) {
@@ -2037,7 +2037,7 @@ function layerDialog(goCut) {
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
-  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v44</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v46</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
@@ -2354,6 +2354,509 @@ Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet
   hist = r[6] || []; dxf = r[7] || null; layerCfg = r[8] || null; edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
+
+// ================================================================ ĐIỀU KHIỂN BẰNG GIỌNG NÓI (v46)
+// Kiến trúc: micro → nhận dạng (Web Speech API của trình duyệt) → bộ phân tích lệnh theo luật (chạy ngay trên máy, không AI/LLM, không server)
+// → hành động trên chính các hàm của app. Lệnh GHI dữ liệu luôn hỏi xác nhận; có nhật ký/hoàn tác. Không gửi dữ liệu hộ dân đi đâu.
+var VSR = window.SpeechRecognition || window.webkitSpeechRecognition;
+var vo = { rec: null, on: false, hands: false, speak: true, pend: null, open: false, lastAlt: [] };
+try { var _vo = JSON.parse(localStorage.getItem('gpmb.voice') || 'null'); if (_vo) { vo.hands = !!_vo.hands; vo.speak = _vo.speak !== false; } } catch (e) { }
+function voSave() { try { localStorage.setItem('gpmb.voice', JSON.stringify({ hands: vo.hands, speak: vo.speak })); } catch (e) { } }
+
+// --- số tiếng Việt: "một trăm hai mươi lăm" -> 125, "một hai năm" -> 125
+var VD = { khong: 0, mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, lam: 5, sau: 6, bay: 7, tam: 8, chin: 9 };
+function voWords(tk) {
+  var tot = 0, cur = 0, pend = null;
+  tk.forEach(function (t) {
+    if (VD[t] != null) pend = VD[t];
+    else if (t === 'tram') { cur += (pend == null ? 1 : pend) * 100; pend = null; }
+    else if (t === 'muoi') { cur += (pend == null ? 1 : pend) * 10; pend = null; }
+    else if (t === 'nghin' || t === 'ngan') { tot += ((cur + (pend || 0)) || 1) * 1000; cur = 0; pend = null; }
+  });
+  return tot + cur + (pend || 0);
+}
+function voNums(s) {   // s đã bỏ dấu: đổi cụm chữ số thành chữ số Ả Rập (chỉ khi chắc là số: cụm >= 2 từ, hoặc đứng sau "thửa / tờ / số")
+  var tk = s.split(' '), out = [], i = 0, isN = function (t) { return VD[t] != null || t === 'tram' || t === 'muoi' || t === 'nghin' || t === 'ngan' || t === 'linh' || t === 'le'; };
+  while (i < tk.length) {
+    if (!isN(tk[i])) { out.push(tk[i]); i++; continue; }
+    var j = i; while (j < tk.length && isN(tk[j])) j++;
+    var run = tk.slice(i, j), prev = out[out.length - 1] || '';
+    if (run.length < 2 && !/^(thua|to|so)$/.test(prev) && !/^\d+$/.test(prev)) { out.push(tk[i]); i++; continue; }
+    var big = run.some(function (t) { return t === 'tram' || t === 'muoi' || t === 'nghin' || t === 'ngan'; });
+    if (big) out.push(String(voWords(run))); else out.push(run.map(function (t) { return t === 'linh' || t === 'le' ? '0' : VD[t]; }).join(''));
+    i = j;
+  }
+  return out.join(' ');
+}
+function voNorm(raw) {   // chuẩn hoá câu nói: bỏ dấu, bỏ dấu câu, sửa lỗi nhận dạng hay gặp
+  var s = ' ' + norm(raw).replace(/[.,;:!?"'()]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  s = s.replace(/ thua so /g, ' thua ').replace(/ (thoa|thuaa|thuat) /g, ' thua ').replace(/ to so /g, ' to ').replace(/ do (?=\d)/g, ' to ');
+  s = s.replace(/ kiem ki /g, ' kiem ke ').replace(/ chi cha /g, ' chi tra ').replace(/ ban dao /g, ' ban giao ').replace(/ hop zan /g, ' hop dan ');
+  return voNums(s.trim());
+}
+var VST = [['chua kiem ke', 0], ['da kiem ke', 1], ['kiem ke', 1], ['hop dan', 2], ['chi tra', 3], ['ban giao', 4]];
+function voStatus(s) { for (var i = 0; i < VST.length; i++) if (s.indexOf(VST[i][0]) >= 0) return VST[i][1]; return -1; }
+function voTitleless(s) { return s.replace(/\b(chu ho|chu su dung|ho gia dinh|ho|ong|ba|anh|chi|co|chu|nha|gia dinh)\b/g, ' ').replace(/\s+/g, ' ').trim(); }
+
+// --- tìm thửa
+function voFindParcels(num, to) {
+  if (!pkg) return [];
+  var n = norm(num).replace(/\s+/g, '');
+  return pkg.parcels.filter(function (p) { return norm(String(p.thua || p.id)).replace(/\s+/g, '') === n && (!to || String(p.to) === String(to)); });
+}
+function voCenter() { if (me) return merc(me.lon, me.lat); return [view.cx, view.cy]; }
+function voNearest(st, skip) {
+  if (!pkg) return null; var c = voCenter(), best = null, bd = 1e30;
+  pkg.parcels.forEach(function (p) { if (p === skip || (st >= 0 && stOf(p) !== st)) return; var dx = p.c[0] - c[0], dy = p.c[1] - c[1], d = dx * dx + dy * dy; if (d < bd) { bd = d; best = p; } });
+  return best ? { p: best, d: Math.sqrt(bd) / 1.07 } : null;
+}
+function voInfoText(p) {
+  var s = stOf(p), t = 'Thửa ' + (p.thua || p.id) + (p.to ? ', tờ ' + p.to : '') + '. ' + (ownerOf(p) ? 'Chủ ' + ownerOf(p) + '. ' : '') + 'Diện tích nhãn ' + f1(p.dtNhan) + ' mét vuông, thu hồi ' + f1(p.dtThuHoi) + ', còn lại ' + f1(p.dtConLai) + '. Trạng thái: ' + ST[s] + '.';
+  return t;
+}
+function voStats(only) {
+  if (!pkg) return 'Chưa có dữ liệu thửa.';
+  var cnt = [0, 0, 0, 0, 0], thu = [0, 0, 0, 0, 0], tot = 0, tt = 0;
+  pkg.parcels.forEach(function (p) { var s = stOf(p); cnt[s]++; thu[s] += +p.dtThuHoi || 0; tot++; tt += +p.dtThuHoi || 0; });
+  if (only >= 0) return cnt[only] + ' thửa ' + ST[only].toLowerCase() + ' trên tổng ' + tot + ' thửa, diện tích thu hồi ' + f1(thu[only]) + ' mét vuông.';
+  return 'Tổng ' + tot + ' thửa, thu hồi ' + f1(tt) + ' mét vuông. ' + ST.map(function (n, i) { return n.toLowerCase() + ' ' + cnt[i]; }).join(', ') + '.';
+}
+
+// --- hàm trả lời: panel + đọc
+function voSay(msg, speak) {
+  $('vRes').textContent = msg; $('vRes').classList.remove('err');
+  if (speak !== false && vo.speak && window.speechSynthesis) {
+    try { speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(msg); u.lang = 'vi-VN'; u.rate = 1.05; speechSynthesis.speak(u); } catch (e) { }
+  }
+}
+function voErr(msg) { $('vRes').textContent = msg; $('vRes').classList.add('err'); }
+function voList(title, items) {   // items: [{label, fn}]
+  var box = $('vList'); box.innerHTML = '<small>' + esc(title) + '</small>';
+  items.slice(0, 8).forEach(function (it) { var b = document.createElement('button'); b.textContent = it.label; b.onclick = function () { box.innerHTML = ''; it.fn(); }; box.appendChild(b); });
+}
+function voConfirm(text, fn) {
+  vo.pend = { text: text, fn: fn }; var box = $('vList'); box.innerHTML = '<small>Xác nhận? Nói “đồng ý” hoặc “hủy”</small>';
+  var y = document.createElement('button'); y.className = 'pri'; y.textContent = '✓ Đồng ý'; y.onclick = function () { voYes(); };
+  var n = document.createElement('button'); n.textContent = '✕ Hủy'; n.onclick = function () { voNo(); };
+  box.appendChild(y); box.appendChild(n); voSay(text + ' Đồng ý không?');
+}
+function voYes() { var p = vo.pend; vo.pend = null; $('vList').innerHTML = ''; if (p) { p.fn(); } else voErr('Không có thao tác nào đang chờ.'); }
+function voNo() { if (vo.pend) { vo.pend = null; $('vList').innerHTML = ''; voSay('Đã hủy.', false); } else voErr('Không có thao tác nào đang chờ.'); }
+function voPick(list, label) {
+  if (!list.length) return false;
+  if (list.length === 1) { select(list[0], true); return list[0]; }
+  voList(label || 'Có nhiều kết quả, chọn một:', list.map(function (p) { return { label: 'Thửa ' + (p.thua || p.id) + (p.to ? ' · tờ ' + p.to : '') + ' · ' + (ownerOf(p) || '?') + ' · ' + ST[stOf(p)], fn: function () { select(p, true); voSay('Đã mở thửa ' + (p.thua || p.id) + '.', false); } }; }));
+  voSay('Có ' + list.length + ' kết quả, hãy chọn một thửa trong danh sách.', false); return true;
+}
+function voSetStatus(p, s) {
+  voConfirm('Đặt thửa ' + (p.thua || p.id) + (p.to ? ' tờ ' + p.to : '') + ' sang trạng thái “' + ST[s] + '”.', function () {
+    setEdit(p, { status: s }); if (sel === p) showSheet(); voSay('Đã đặt thửa ' + (p.thua || p.id) + ' là ' + ST[s].toLowerCase() + '. Nói “hoàn tác” để quay lại.', true);
+  });
+}
+
+// --- bộ phân tích lệnh: trả về hàm thực thi (hoặc null nếu không hiểu)
+function voParse(raw, rawFull) {
+  var s = voNorm(raw), m, st = voStatus(s), num = null, to = null;
+  if (!s) return null;
+  if (m = s.match(/\bthua (?:dat )?(\d+(?: \d+)*)(?: ?([a-z])\b)?/)) { num = m[1].replace(/ /g, '') + (m[2] && m[2] !== 't' ? m[2] : ''); }
+  if (m = s.match(/\bto (?:ban do )?(?:so )?(\d+)/)) to = m[1];
+  var has = function (re) { return re.test(s); };
+  // 1. xác nhận / huỷ
+  if (has(/^(dong y|xac nhan|ok|oke|co|vang|u|chuan|duoc|thuc hien)$/)) return function () { voYes(); };
+  if (has(/^(huy|khong|thoi|bo qua|dung|khong dong y|khong can)$/)) return function () { voNo(); };
+  if (has(/\bdo\b.*\b(camera|anh|thuc dia|chup)\b|\b(camera|chup anh) do\b/) && !has(/dien tich thu hoi/)) return function () { voClose(); camStart(); };
+  // 2. trợ giúp, đóng
+  if (has(/^(tro giup|huong dan|lenh|cac lenh|help|lam duoc gi)$/)) return function () { vHelp(true); voSay('Mời xem danh sách lệnh mẫu trên màn hình.', true); };
+  if (has(/^(thoat|ket thuc|tat mic|tat giong noi|dong giong noi)$/)) return function () { voClose(); };
+  if (has(/^(dong|an|tat) (bang|thong tin|thua|bang thong tin|tab)$|^dong$/)) return function () { sel = null; selPin = null; hideSheet(); draw(); voSay('Đã đóng.', false); };
+  // 3. hoàn tác
+  if (has(/^(hoan tac|quay lai|undo|huy thay doi)( lan cuoi| thay doi cuoi)?$/)) return function () {
+    var x = hist[0]; if (!x) { voErr('Chưa có thay đổi nào để hoàn tác.'); return; } var p = byId[x.pid]; if (!p) { voErr('Không tìm thấy thửa của thay đổi gần nhất.'); return; }
+    voConfirm('Hoàn tác thay đổi gần nhất: thửa ' + x.thua + ', ' + (FLD[x.k] || x.k) + '.', function () { var o = {}; o[x.k] = x.o; setEdit(p, o, true); hist.splice(0, 1); kvSet('hist', hist); if (sel === p) showSheet(); voSay('Đã hoàn tác.', false); });
+  };
+  // 4. ghi chú (giữ nguyên chữ có dấu)
+  var rt = (rawFull || raw).trim().split(/\s+/), nt = rt.map(function (x) { return norm(x).replace(/[:,.;]/g, ''); }), k = 0;
+  if (nt[0] === 'them' && nt[1] === 'ghi' && nt[2] === 'chu') k = 3; else if (nt[0] === 'ghi' && nt[1] === 'chu') k = 2; else if (nt[0] === 'ghi' && nt.length > 2 && nt[1] !== 'nhan') k = 1;
+  if (k && nt.length > k) {
+    var txt = rt.slice(k).join(' ').replace(/^[:：,]\s*/, '').replace(/^(la|rang)\s+/i, '').trim(); txt = txt.charAt(0).toUpperCase() + txt.slice(1);
+    return function () {
+      var p = sel || (num && voFindParcels(num, to)[0]); if (!p) { voErr('Hãy chọn một thửa trước khi ghi chú.'); return; }
+      voConfirm('Thêm ghi chú vào thửa ' + (p.thua || p.id) + ': “' + txt + '”.', function () { var old = noteOf(p); setEdit(p, { note: old ? old + '\n' + txt : txt }); if (sel === p) showSheet(); voSay('Đã lưu ghi chú.', false); });
+    };
+  }
+  // 5. ghim vướng mắc / ghim / chỉ đường / định vị
+  if (has(/^(mo |xem |hien )?(danh sach )?(cac )?ghim( vuong mac)?$/) && has(/danh sach|xem|mo|hien|^cac/)) return function () { $('mPins').onclick(); voSay('Danh sách ghim vướng mắc.', false); };
+  if (has(/\b(ghim|them diem|danh dau) (diem )?vuong mac\b|^ghim( o day| tai day)?$/)) return function () { pinDialog(sel); voSay('Mở hộp ghim vướng mắc.', false); };
+  if (has(/\b(chi duong|dan duong|dan toi|di toi do|di den thua)\b/) && !num) return function () { if (!sel) { voErr('Hãy chọn một thửa trước, rồi nói “chỉ đường”.'); return; } var ll = unmerc(sel.c[0], sel.c[1]); window.open('https://maps.apple.com/?daddr=' + ll[1] + ',' + ll[0] + '&dirflg=d', '_blank'); voSay('Mở chỉ đường tới thửa ' + (sel.thua || sel.id) + '.', false); };
+  if (has(/\b(vi tri cua toi|toi dang o dau|dinh vi|bat gps|ve cho toi|ve vi tri)\b/)) return function () { $('bLoc').onclick(); voSay('Đang định vị.', false); };
+  // 6. thống kê
+  if (has(/\b(thong ke|tong hop|bao cao|tien do|tinh hinh)\b/) || (has(/\bbao nhieu\b/) && has(/\bthua\b/) && !num)) return function () { voSay(voStats(st), true); };
+  // 7. bộ lọc theo trạng thái
+  var fs = st, fx = has(/^(chi hien|chi xem|loc|chi hien thi)\b/), fshow = has(/^(hien|bat|bo an|xem)\b/), fhide = has(/^(an|tat|bo)\b/);
+  if (has(/^(hien|xem|bo loc|xoa loc|reset loc)( lai)? (tat ca|het|moi thu|toan bo cac thua)( cac)?( thua)?$|^(bo loc|xoa loc)$/)) return function () { filt = [true, true, true, true, true]; chips(); draw(); voSay('Hiện tất cả các thửa.', false); };
+  if (fs >= 0 && !num && (fx || fshow || fhide)) return function () {
+    if (fx) { filt = [false, false, false, false, false]; filt[fs] = true; } else filt[fs] = !fhide;
+    chips(); draw(); var c = 0; pkg && pkg.parcels.forEach(function (p) { if (stOf(p) === fs) c++; });
+    voSay((fx ? 'Chỉ hiện ' : fhide ? 'Ẩn ' : 'Hiện ') + ST[fs].toLowerCase() + (fx || !fhide ? ': ' + c + ' thửa.' : '.'), false);
+  };
+  // 8. đổi trạng thái thửa: "đánh dấu [thửa N] đã bàn giao" hoặc "thửa N đã bàn giao"
+  if (fs >= 0 && (num || has(/^(danh dau|chuyen|dat|cap nhat|ghi nhan|xac nhan|doi|chinh)\b/))) {
+    if (has(/\bchua (hop dan|chi tra|ban giao)\b/)) return function () { voErr('Không có trạng thái “chưa họp dân / chưa chi trả / chưa bàn giao”. Dùng “chưa kiểm kê” để đưa về ban đầu.'); };
+    return function () {
+      var p = null;
+      if (num) { var l = voFindParcels(num, to); if (l.length > 1) { voList('Thửa ' + num + ' có ở nhiều tờ, chọn:', l.map(function (q) { return { label: 'Thửa ' + (q.thua || q.id) + ' · tờ ' + q.to + ' · ' + (ownerOf(q) || '?'), fn: function () { voSetStatus(q, fs); } }; })); voSay('Thửa ' + num + ' có ở ' + l.length + ' tờ. Chọn đúng tờ.', false); return; } p = l[0]; if (!p) { voErr('Không thấy thửa ' + num + (to ? ' tờ ' + to : '') + '.'); return; } }
+      else p = sel;
+      if (!p) { voErr('Chưa chọn thửa. Nói “thửa 125” trước, hoặc “đánh dấu thửa 125 đã kiểm kê”.'); return; }
+      voSetStatus(p, fs);
+    };
+  }
+  // 9. thửa gần nhất / tiếp theo
+  if (has(/\bthua\b/) && has(/\b(gan nhat|gan day|gan toi|ke ben|ke tiep|tiep theo|tiep)\b/) && !num) return function () {
+    var want = st >= 0 ? st : (has(/tiep|ke tiep/) ? 0 : -1), r = voNearest(want, sel);
+    if (!r) { voErr('Không có thửa phù hợp.'); return; } select(r.p, true);
+    voSay('Thửa ' + (r.p.thua || r.p.id) + (r.p.to ? ' tờ ' + r.p.to : '') + ', cách khoảng ' + Math.round(r.d) + ' mét, ' + ST[stOf(r.p)].toLowerCase() + '.', true);
+  };
+  // 10. tìm chủ hộ
+  if (m = s.match(/^(?:tim|tra cuu|mo|xem|tim kiem|cho toi biet)\s+(?:thong tin\s+)?(?:chu ho|chu su dung|chu|ho gia dinh|ho|ong|ba|anh|chi|co)\s+(.+)$/)) {
+    var q = voTitleless(m[1]).split(' ').filter(Boolean);
+    if (q.length) return function () {
+      if (!pkg) { voErr('Chưa có dữ liệu thửa.'); return; }
+      var r = pkg.parcels.filter(function (p) { var o = norm(ownerOf(p)); return q.every(function (t) { return o.indexOf(t) >= 0; }); });
+      if (!r.length) { voErr('Không thấy chủ hộ “' + q.join(' ') + '”.'); return; }
+      var one = voPick(r, 'Có ' + r.length + ' hộ trùng, chọn một:'); if (one && one !== true) voSay('Thửa ' + (one.thua || one.id) + (one.to ? ' tờ ' + one.to : '') + ', chủ ' + ownerOf(one) + '.', true);
+    };
+  }
+  // 11. tìm / mở thửa số N (tờ M); kèm "đọc / thu hồi / diện tích / chủ" thì đọc luôn thông tin
+  if (num) {
+    var rd = has(/\b(doc|cho biet|dien tich|thu hoi|con lai|chu|noi|thong tin)\b/);
+    return function () {
+      var l = voFindParcels(num, to); if (!l.length) { voErr('Không thấy thửa ' + num + (to ? ' tờ ' + to : '') + '.'); return; }
+      var one = voPick(l, 'Thửa ' + num + ' có ở ' + l.length + ' tờ, chọn:'); if (one && one !== true) voSay(rd ? voInfoText(one) : 'Đã mở thửa ' + (one.thua || one.id) + (one.to ? ' tờ ' + one.to : '') + '.', rd);
+    };
+  }
+  // 12. thông tin thửa đang chọn
+  if (has(/\b(doc|cho biet|noi|thong tin|dien tich|thu hoi|con lai|chu ho|chu la ai|trang thai)\b/) && !has(/^(hien|an|tat)\b/)) return function () {
+    if (!sel) { voErr('Chưa chọn thửa. Nói “thửa 125 tờ 3” để chọn.'); return; }
+    if (has(/\bthu hoi\b/)) voSay('Thửa ' + (sel.thua || sel.id) + ' thu hồi ' + f1(sel.dtThuHoi) + ' mét vuông, còn lại ' + f1(sel.dtConLai) + '.', true);
+    else if (has(/\bchu\b/)) voSay('Chủ ' + (ownerOf(sel) || 'chưa rõ') + '.', true);
+    else voSay(voInfoText(sel), true);
+  };
+  // 13. bản đồ: zoom, toàn cảnh, nền, lớp
+  if (has(/\b(phong to|zoom in|zum|lai gan|gan hon|to hon)\b/)) return function () { view.s *= 2; draw(); voSay('Phóng to.', false); };
+  if (has(/\b(thu nho|zoom out|xa ra|xa hon|ra xa)\b/)) return function () { view.s /= 2; draw(); voSay('Thu nhỏ.', false); };
+  if (has(/\b(toan bo|toan canh|xem het|ve ban dau|vua khung|tat ca khu vuc|fit)\b/) && !has(/ranh|nha/)) return function () { sel = null; hideSheet(); fit(); voSay('Xem toàn bộ khu vực.', false); };
+  if (has(/\bnen\b|\bban do\b|\bve tinh\b/) && !has(/ranh|thu hoi/)) {
+    if (has(/\b(bo|tat|an|khong|xoa)\b.*\b(nen)\b|\bnen (trang|trong)\b|^khong nen$/)) return function () { base = 'none'; voBase(); };
+    if (has(/\b(osm|open street|duong pho|ban do duong|ban do thuong)\b/)) return function () { base = 'osm'; voBase(); };
+    if (has(/\b(ve tinh|anh|anh ve tinh)\b/)) return function () { base = 'sat'; voBase(); };
+  }
+  if (has(/\branh thu hoi\b|\bthu hoi\b/) && has(/^(hien|bat|mo|xem|an|tat|bo|dong)\b/)) { var on = has(/^(hien|bat|mo|xem)\b/); return function () { cutMode = on ? 'on' : 'off'; draw(); voSay((on ? 'Hiện' : 'Ẩn') + ' ranh thu hồi.', false); }; }
+  if (has(/\b(nha|cong trinh|nha cua)\b/) && has(/^(hien|bat|mo|xem|an|tat|bo|dong)\b/)) { var on2 = has(/^(hien|bat|mo|xem)\b/); return function () { if (!blds.length) { voErr('Chưa nạp dữ liệu nhà (Menu → Nhà trên bản vẽ).'); return; } bldOn = on2; draw(); voSay((on2 ? 'Hiện' : 'Ẩn') + ' lớp nhà.', false); }; }
+  // 14. so sánh ảnh theo thời gian
+  if (has(/\b(so sanh)\b.*\b(anh|ve tinh|thoi diem|truoc sau)\b|\banh cu\b/)) return function () { cmpStart(); voSay('Mở so sánh ảnh.', false); };
+  if (has(/\b(dong|tat|thoat|ket thuc)\b.*\bso sanh\b/)) return function () { cmpStop(); voSay('Đã đóng so sánh.', false); };
+  if (has(/\b(mo|vao)\b.*\bmenu\b|^menu$/)) return function () { $('menu').classList.remove('hide'); voClose(); };
+  return null;
+}
+function voBase() { localStorage.setItem('gpmb.base', base); tiles = {}; tileN = 0; draw(); voSay('Nền: ' + (base === 'sat' ? 'ảnh vệ tinh' : base === 'osm' ? 'bản đồ đường phố' : 'không nền') + '.', false); }
+
+// --- chạy một câu lệnh (từ giọng nói hoặc gõ)
+function voRun(alts, typed) {
+  alts = (alts || []).filter(Boolean); if (!alts.length) return;
+  $('vHeard').textContent = '“' + alts[0] + '”'; $('vList').innerHTML = ''; var fn = null, i;
+  if (vo.pend) { var t = voNorm(alts[0]); if (/^(dong y|xac nhan|ok|oke|co|vang|u|chuan|duoc|thuc hien)$/.test(t)) { voYes(); return; } if (/^(huy|khong|thoi|bo qua|dung|khong dong y|khong can)$/.test(t)) { voNo(); return; } vo.pend = null; }
+  for (i = 0; i < alts.length && !fn; i++) { try { fn = voParse(alts[i], alts[i]); } catch (e) { fn = null; } }
+  if (!fn) { voErr('Chưa hiểu lệnh. Thử: “thửa 125 tờ 3”, “thống kê”, “đánh dấu thửa 125 đã kiểm kê”… (bấm ? để xem các lệnh).'); return; }
+  try { fn(); } catch (e) { voErr('Lỗi khi thực hiện lệnh: ' + e.message); }
+}
+
+// --- nhận dạng giọng nói
+function voMic() {
+  if (vo.on) { voStop(); return; }
+  if (!VSR) { voErr('Trình duyệt này không có nhận dạng giọng nói. Hãy gõ lệnh vào ô bên dưới, hoặc bấm biểu tượng micro trên bàn phím iPhone để đọc.'); $('vTxt').focus(); return; }
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { }
+  var r = new VSR(); r.lang = 'vi-VN'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 4; vo.rec = r; var got = false, fatal = false;
+  r.onstart = function () { vo.on = true; $('vMic').classList.add('rec'); $('bVoice').classList.add('on'); $('vHeard').textContent = 'Đang nghe…'; };
+  r.onresult = function (ev) {
+    var res = ev.results[ev.results.length - 1], alts = []; for (var i = 0; i < res.length; i++) alts.push(res[i].transcript);
+    if (!res.isFinal) { $('vHeard').textContent = '“' + alts[0] + '…”'; return; }
+    got = true; vo.lastAlt = alts; voRun(alts);
+  };
+  r.onerror = function (ev) {
+    var e = ev.error; if (e === 'no-speech' || e === 'aborted') return; fatal = true;
+    var inApp = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    voErr(e === 'not-allowed' || e === 'service-not-allowed' ? 'Chưa được phép dùng micro / nhận dạng giọng nói' + (inApp ? ' trong ứng dụng đã thêm vào Màn hình chính. Hãy thử mở app bằng Safari, hoặc dùng ô gõ lệnh + micro trên bàn phím.' : '. Vào Cài đặt > Safari > Micro, và Cài đặt > Cài đặt chung > Bàn phím > Bật Đọc chính tả.') :
+          e === 'network' ? 'Nhận dạng giọng nói cần có mạng (dữ liệu âm thanh được xử lý bởi dịch vụ của Apple/Google). Hãy dùng ô gõ lệnh khi mất mạng.' :
+          e === 'language-not-supported' ? 'Thiết bị chưa hỗ trợ tiếng Việt cho nhận dạng giọng nói.' : 'Lỗi nhận dạng giọng nói: ' + e);
+  };
+  r.onend = function () {
+    vo.on = false; $('vMic').classList.remove('rec'); $('bVoice').classList.remove('on');
+    if (vo.hands && vo.open && !fatal && !vo.pendStop) setTimeout(function () { if (vo.hands && vo.open && !vo.on) voMic(); }, got ? 1800 : 250);
+    else if (!got && !fatal) $('vHeard').textContent = 'Không nghe thấy gì. Bấm micro để nói lại.';
+    vo.pendStop = false;
+  };
+  try { r.start(); } catch (e) { voErr('Không bật được micro: ' + e.message); }
+}
+function voStop() { vo.pendStop = true; try { vo.rec && vo.rec.stop(); } catch (e) { } }
+function voOpen() { vo.open = true; $('vp').classList.remove('hide'); document.body.classList.add('vp'); }
+function voClose() { vo.open = false; voStop(); try { speechSynthesis.cancel(); } catch (e) { } $('vp').classList.add('hide'); document.body.classList.remove('vp'); }
+function vHelp(show) {
+  var h = $('vHelp'); if (show === undefined) show = h.classList.contains('hide'); h.classList.toggle('hide', !show); if (!show) return;
+  var ex = [['Tìm', ['thửa 125 tờ 3', 'tìm hộ ông Nguyễn Văn A', 'thửa chưa kiểm kê gần nhất', 'thửa tiếp theo']],
+    ['Cập nhật (có xác nhận)', ['đánh dấu thửa 125 đã kiểm kê', 'đã họp dân', 'đã chi trả', 'đã bàn giao', 'ghi chú: chủ nhà vắng', 'hoàn tác']],
+    ['Thông tin', ['thống kê', 'bao nhiêu thửa chưa kiểm kê', 'đọc thông tin', 'diện tích thu hồi']],
+    ['Bản đồ', ['phóng to', 'thu nhỏ', 'xem toàn bộ', 'vị trí của tôi', 'chỉ đường', 'nền vệ tinh', 'nền đường phố', 'ẩn ranh thu hồi', 'hiện nhà', 'so sánh ảnh']],
+    ['Lọc', ['chỉ hiện chưa kiểm kê', 'ẩn đã bàn giao', 'hiện tất cả']], ['Khác', ['ghim vướng mắc', 'danh sách ghim', 'đóng']]];
+  h.innerHTML = ex.map(function (g) { return '<div><b>' + g[0] + '</b>' + g[1].map(function (t) { return '<span class="vx">' + esc(t) + '</span>'; }).join('') + '</div>'; }).join('') + '<small>Bấm vào một câu để chạy thử. Nói rõ số thửa / số tờ. Lệnh ghi dữ liệu luôn hỏi “đồng ý không?”.</small>';
+  Array.prototype.forEach.call(h.querySelectorAll('.vx'), function (b) { b.onclick = function () { voRun([b.textContent]); }; });
+}
+$('bVoice').onclick = function () { if (!vo.open) { voOpen(); if (VSR) voMic(); else { voErr('Trình duyệt này không có nhận dạng giọng nói. Hãy gõ lệnh, hoặc dùng micro trên bàn phím iPhone.'); } } else voClose(); };
+$('vMic').onclick = voMic;
+$('vX').onclick = voClose;
+$('vQ').onclick = function () { vHelp(); };
+$('vSend').onclick = function () { var t = $('vTxt').value.trim(); if (!t) return; $('vTxt').value = ''; voRun([t], true); };
+$('vTxt').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('vSend').onclick(); } };
+$('vSpk').checked = vo.speak; $('vSpk').onchange = function () { vo.speak = this.checked; voSave(); if (!this.checked) try { speechSynthesis.cancel(); } catch (e) { } };
+$('vHf').checked = vo.hands; $('vHf').onchange = function () { vo.hands = this.checked; voSave(); if (this.checked && vo.open && !vo.on) voMic(); };
+if (!VSR) $('vMic').classList.add('na');
+
+
+// ================================================================ ĐO THỰC ĐỊA BẰNG CAMERA (v46)
+// Safari/iOS không có WebXR nên web không dùng được ARKit/LiDAR. Dùng trắc địa ảnh một tấm (single-view metrology):
+// đặt 1 VẬT CHUẨN phẳng đã biết kích thước (A4, gạch lát, thẻ…) trên cùng mặt phẳng cần đo, chạm 4 góc -> ma trận homography ảnh->mặt phẳng (mm),
+// rồi đo dài / diện tích trên mặt phẳng đó. Sai số được ước lượng bằng mô phỏng Monte-Carlo (nhiễu điểm chạm).
+var CREFS = [['A4 (210 × 297 mm)', 297, 210], ['A5 (148 × 210 mm)', 210, 148], ['Thẻ CCCD / ATM (85,6 × 54 mm)', 85.6, 53.98], ['Gạch 30 × 30 cm', 300, 300], ['Gạch 40 × 40 cm', 400, 400], ['Gạch 50 × 50 cm', 500, 500], ['Gạch 60 × 60 cm', 600, 600], ['Gạch 80 × 80 cm', 800, 800], ['Tùy chọn (nhập kích thước)…', 0, 0]];
+var cam = null, camSel = { L: 297, S: 210, name: 'A4' };
+function f2(v) { return (+v || 0).toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function camFmtL(mm, e) { var big = mm >= 1000; return (big ? f2(mm / 1000) + ' m' : f1(mm / 10) + ' cm') + ' ± ' + (big ? (e < 5 ? '<0,01' : f2(e / 1000)) + ' m' : f1(e / 10) + ' cm'); }
+function camFmtA(mm2, e) { return f2(mm2 / 1e6) + ' m² ± ' + (e < 5000 ? '<0,01' : f2(e / 1e6)) + ' m²'; }
+
+// --- toán: homography bằng DLT có chuẩn hoá toạ độ
+function camSolve(A, b) {
+  var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); }), i, j, k;
+  for (i = 0; i < n; i++) {
+    var p = i; for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+    if (Math.abs(M[p][i]) < 1e-12) return null; var t = M[i]; M[i] = M[p]; M[p] = t;
+    for (j = i + 1; j < n; j++) { var f = M[j][i] / M[i][i]; for (k = i; k <= n; k++) M[j][k] -= f * M[i][k]; }
+  }
+  var x = new Array(n); for (i = n - 1; i >= 0; i--) { var s = M[i][n]; for (j = i + 1; j < n; j++) s -= M[i][j] * x[j]; x[i] = s / M[i][i]; }
+  return x;
+}
+function camMul(A, B) { var C = [0, 0, 0, 0, 0, 0, 0, 0, 0], i, j, k; for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) for (k = 0; k < 3; k++) C[i * 3 + j] += A[i * 3 + k] * B[k * 3 + j]; return C; }
+function camNormT(P) { var cx = 0, cy = 0, i; P.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= P.length; cy /= P.length; var d = 0; P.forEach(function (p) { d += Math.hypot(p[0] - cx, p[1] - cy); }); d /= P.length; var s = d > 0 ? Math.SQRT2 / d : 1; return { T: [s, 0, -s * cx, 0, s, -s * cy, 0, 0, 1], Ti: [1 / s, 0, cx, 0, 1 / s, cy, 0, 0, 1] }; }
+function camH(src, dst) {
+  var a = camNormT(src), b = camNormT(dst), A = [], r = [], i;
+  for (i = 0; i < 4; i++) {
+    var x = a.T[0] * src[i][0] + a.T[2], y = a.T[4] * src[i][1] + a.T[5], u = b.T[0] * dst[i][0] + b.T[2], v = b.T[4] * dst[i][1] + b.T[5];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); r.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); r.push(v);
+  }
+  var h = camSolve(A, r); if (!h) return null;
+  return camMul(b.Ti, camMul([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1], a.T));
+}
+function camAp(H, x, y) { var w = H[6] * x + H[7] * y + H[8]; return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w]; }
+function camPlane() { var L = cam.ref.L, S = cam.ref.S; return [[0, 0], [L, 0], [L, S], [0, S]]; }
+function camCalc(rp, m) {   // rp: 4 điểm ảnh [x,y]; m: {k, pts:[[x,y]..]} -> số đo (mm hoặc mm²)
+  var H = camH(rp, camPlane()); if (!H) return null; var q = m.pts.map(function (p) { return camAp(H, p[0], p[1]); }), i, v = 0;
+  if (m.k === 'len') { for (i = 1; i < q.length; i++) v += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); return v; }
+  for (i = 0; i < q.length; i++) { var j = (i + 1) % q.length; v += q[i][0] * q[j][1] - q[j][0] * q[i][1]; } return Math.abs(v) / 2;
+}
+function camRnd(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function camStat(m) {   // giá trị + sai số 95% (2σ) do nhiễu điểm chạm: Monte-Carlo 250 lần
+  var rp = cam.rp.map(function (p) { return [p.x, p.y]; }), v0 = camCalc(rp, { k: m.k, pts: m.pts.map(function (p) { return [p.x, p.y]; }) }); if (v0 == null) return null;
+  var rnd = camRnd(20260101), g = function () { return Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd()); }, N = 250, vs = [], n, i;
+  for (n = 0; n < N; n++) {
+    var rj = cam.rp.map(function (p) { return [p.x + g() * p.s, p.y + g() * p.s]; }), mj = m.pts.map(function (p) { return [p.x + g() * p.s, p.y + g() * p.s]; }), v = camCalc(rj, { k: m.k, pts: mj }); if (v != null && isFinite(v)) vs.push(v);
+  }
+  var mean = 0, sd = 0; vs.forEach(function (v) { mean += v; }); mean /= Math.max(1, vs.length); vs.forEach(function (v) { sd += (v - mean) * (v - mean); }); sd = Math.sqrt(sd / Math.max(1, vs.length - 1));
+  return { v: v0, e: 2 * sd };
+}
+function camQuality() {
+  var w = [], rp = cam.rp; if (rp.length < 4) return w; var d = function (a, b) { return Math.hypot(a.x - b.x, a.y - b.y); };
+  var e = [d(rp[0], rp[1]), d(rp[1], rp[2]), d(rp[2], rp[3]), d(rp[3], rp[0])], r = Math.max(Math.max(e[0], e[2]) / Math.max(1, Math.min(e[0], e[2])), Math.max(e[1], e[3]) / Math.max(1, Math.min(e[1], e[3])));
+  if (r > 1.6) w.push('Ảnh chụp quá xiên (tỉ lệ cạnh vật chuẩn ' + f1(r) + '). Chụp thẳng góc hơn sẽ chính xác hơn.');
+  var diag = Math.hypot(rp[0].x - rp[2].x, rp[0].y - rp[2].y); if (diag / Math.hypot(cam.iw, cam.ih) < 0.08) w.push('Vật chuẩn quá nhỏ so với khung ảnh. Dùng vật lớn hơn (gạch lát, tấm bìa) hoặc chụp gần hơn.');
+  var H = camH(rp.map(function (p) { return [p.x, p.y]; }), camPlane()); if (!H) { w.push('Bốn góc vật chuẩn bị thẳng hàng / chạm sai thứ tự.'); return w; }
+  var c = camAp(H, (rp[0].x + rp[2].x) / 2, (rp[0].y + rp[2].y) / 2), far = 0, big = Math.max(cam.ref.L, cam.ref.S);
+  cam.ms.forEach(function (m) { m.pts.forEach(function (p) { var q = camAp(H, p.x, p.y); far = Math.max(far, Math.hypot(q[0] - c[0], q[1] - c[1])); }); });
+  if (far > 8 * big) w.push('Vùng đo cách vật chuẩn gấp ' + Math.round(far / big) + ' lần kích thước vật chuẩn: sai số thực tế lớn hơn mức ước lượng. Đặt vật chuẩn gần giữa vùng đo.');
+  return w;
+}
+
+// --- bám góc (Shi-Tomasi) quanh điểm chạm, trả về true nếu bám được
+function camSnap(p, rad) {
+  var R = Math.max(2, Math.min(14, Math.round(rad))), cx = Math.round(p.x), cy = Math.round(p.y), pad = R + 3, n = 2 * pad + 1;
+  if (cx - pad < 0 || cy - pad < 0 || cx + pad >= cam.iw || cy + pad >= cam.ih) return false;
+  var c = document.createElement('canvas'); c.width = c.height = n; var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(cam.img, cx - pad, cy - pad, n, n, 0, 0, n, n);
+  var d = x.getImageData(0, 0, n, n).data, G = new Float32Array(n * n), i, j, a, b;
+  for (i = 0; i < n * n; i++) G[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  var Ix = new Float32Array(n * n), Iy = new Float32Array(n * n);
+  for (j = 1; j < n - 1; j++) for (i = 1; i < n - 1; i++) { Ix[j * n + i] = (G[j * n + i + 1] - G[j * n + i - 1]) / 2; Iy[j * n + i] = (G[(j + 1) * n + i] - G[(j - 1) * n + i]) / 2; }
+  var L = new Float32Array(n * n), best = -1, bi = 0, bj = 0;
+  for (j = 3; j < n - 3; j++) for (i = 3; i < n - 3; i++) {
+    if (Math.hypot(i - pad, j - pad) > R) continue; var sa = 0, sb = 0, sc = 0;
+    for (b = -2; b <= 2; b++) for (a = -2; a <= 2; a++) { var ix = Ix[(j + b) * n + i + a], iy = Iy[(j + b) * n + i + a]; sa += ix * ix; sb += ix * iy; sc += iy * iy; }
+    var lm = (sa + sc - Math.sqrt((sa - sc) * (sa - sc) + 4 * sb * sb)) / 2; L[j * n + i] = lm; if (lm > best) { best = lm; bi = i; bj = j; }
+  }
+  if (best < 1500) return false;
+  var sx = 0, sy = 0; if (bi > 3 && bi < n - 4) { var l0 = L[bj * n + bi - 1], l1 = best, l2 = L[bj * n + bi + 1], dn = l0 - 2 * l1 + l2; if (dn < 0) sx = Math.max(-0.5, Math.min(0.5, 0.5 * (l0 - l2) / dn)); }
+  if (bj > 3 && bj < n - 4) { var m0 = L[(bj - 1) * n + bi], m1 = best, m2 = L[(bj + 1) * n + bi], dm = m0 - 2 * m1 + m2; if (dm < 0) sy = Math.max(-0.5, Math.min(0.5, 0.5 * (m0 - m2) / dm)); }
+  p.x = cx - pad + bi + sx + 0.0; p.y = cy - pad + bj + sy + 0.0; return true;
+}
+function camSig(snapped) { var s = Math.max(0.7, 4 / cam.scale); return snapped ? Math.max(0.5, s * 0.4) : s; }
+
+// --- giao diện
+function camStart() {
+  var last = null; try { last = JSON.parse(localStorage.getItem('gpmb.camref') || 'null'); } catch (e) { }
+  var h = '<h3>Đo thực địa bằng camera</h3><p style="font-size:13px;margin:4px 0">Đặt một <b>vật chuẩn đã biết kích thước</b> nằm phẳng trên cùng mặt (sàn, sân, tường) với thứ cần đo, chụp thẳng góc rồi chạm 4 góc vật chuẩn. App tính ra kích thước thật và cho biết sai số.</p>' +
+    '<select id="cRef">' + CREFS.map(function (r, i) { return '<option value="' + i + '"' + (last && last.i === i ? ' selected' : '') + '>' + r[0] + '</option>'; }).join('') + '</select>' +
+    '<div id="cCus" class="hide" style="display:flex;gap:8px;align-items:center;font-size:13px">Cạnh dài <input id="cL" type="number" inputmode="decimal" style="width:90px" value="' + (last && last.L || 1000) + '"> × cạnh ngắn <input id="cS" type="number" inputmode="decimal" style="width:90px" value="' + (last && last.S || 600) + '"> mm</div>' +
+    '<button id="cShot" class="pri">&#128247; Chụp ảnh</button><button id="cPick">&#128444; Chọn ảnh có sẵn</button><button id="cTips">Mẹo để đo chính xác</button><button id="cNo">Đóng</button>';
+  dialog(h);
+  var upd = function () { var i = +$('cRef').value, cus = CREFS[i][1] === 0; $('cCus').classList.toggle('hide', !cus); $('cCus').style.display = cus ? 'flex' : 'none'; };
+  $('cRef').onchange = upd; upd();
+  var take = function (inp) {
+    var i = +$('cRef').value, L = CREFS[i][1], S = CREFS[i][2], nm = CREFS[i][0].split(' (')[0];
+    if (!L) { L = +$('cL').value; S = +$('cS').value; if (!(L > 0 && S > 0)) { toast('Nhập kích thước vật chuẩn'); return; } if (S > L) { var t = L; L = S; S = t; } nm = 'vật chuẩn ' + L + '×' + S + ' mm'; }
+    camSel = { L: L, S: S, name: nm }; try { localStorage.setItem('gpmb.camref', JSON.stringify({ i: i, L: L, S: S })); } catch (e) { } inp.click();
+  };
+  $('cShot').onclick = function () { take($('fCam')); }; $('cPick').onclick = function () { take($('fCamG')); };
+  $('cTips').onclick = function () { camTips(); }; $('cNo').onclick = closeDlg;
+}
+function camTips() {
+  dialog('<h3>Mẹo để đo chính xác</h3><div style="font-size:13px;line-height:1.5"><p><b>1. Cùng một mặt phẳng.</b> Vật chuẩn phải nằm sát mặt cần đo (đặt trên sàn thì chỉ đo được những gì trên sàn; muốn đo tường thì dán/ép vật chuẩn lên tường).</p><p><b>2. Vật chuẩn càng lớn càng tốt.</b> Thẻ ATM chỉ hợp đo vài chục cm; để đo vài mét hãy dùng gạch lát 60×60, tấm bìa cứng hoặc thước. Sai số tăng khi vùng đo xa vật chuẩn.</p><p><b>3. Chụp thẳng góc</b> từ trên xuống (hoặc vuông góc tường), tránh góc xiên. Chụp bằng ống kính chính 1×, <b>không dùng ống góc rộng 0,5×</b> (méo hình).</p><p><b>4. Đặt vật chuẩn gần giữa vùng đo</b>, chiếm khoảng 1/6 khung hình trở lên, không bị che góc.</p><p><b>5. Phóng to bằng 2 ngón</b> khi chạm góc; app tự bám vào góc rõ nét. Kéo điểm để chỉnh.</p><p><b>6. Đọc dấu ±</b>: đó là sai số 95% ước lượng do chạm điểm. Chưa tính méo ống kính và vật chuẩn không phẳng. Với số liệu pháp lý, vẫn phải đo bằng thước / máy toàn đạc.</p></div><button id="tOk">Đã hiểu</button>'); $('tOk').onclick = function () { closeDlg(); camStart(); };
+}
+function camLoad(file) {
+  var url = URL.createObjectURL(file), im = new Image();
+  im.onload = function () {
+    cam = { img: im, url: url, iw: im.naturalWidth, ih: im.naturalHeight, ref: camSel, rp: [], ms: [], k: 'len', scale: 1, tx: 0, ty: 0, snap: true, drag: null, ptr: {}, pin: null, tap: false, moved: 0, loupe: null, W: 0, H: 0, dpr: 1, res: [], warn: [] };
+    $('cam').classList.remove('hide'); camSize(); camFitView(); camUI(); camDraw();
+  };
+  im.onerror = function () { toast('Không đọc được ảnh'); URL.revokeObjectURL(url); };
+  im.src = url;
+}
+function camSize() { if (!cam) return; var c = $('camCv'); cam.dpr = Math.min(3, window.devicePixelRatio || 1); cam.W = c.clientWidth; cam.H = c.clientHeight; c.width = Math.round(cam.W * cam.dpr); c.height = Math.round(cam.H * cam.dpr); }
+function camFitView() { var s = Math.min(cam.W / cam.iw, cam.H / cam.ih); cam.fit = s; cam.scale = s; cam.tx = (cam.W - cam.iw * s) / 2; cam.ty = (cam.H - cam.ih * s) / 2; }
+function camClose() { if (cam) { try { URL.revokeObjectURL(cam.url); } catch (e) { } } cam = null; $('cam').classList.add('hide'); }
+function camS2I(x, y) { return [(x - cam.tx) / cam.scale, (y - cam.ty) / cam.scale]; }
+function camCur() { var m = cam.ms[cam.ms.length - 1]; if (!m || m.k !== cam.k) { m = { k: cam.k, pts: [] }; cam.ms.push(m); } return m; }
+function camHit(x, y) {
+  var best = null, bd = 26, test = function (arr, i) { var p = arr[i], d = Math.hypot(p.x * cam.scale + cam.tx - x, p.y * cam.scale + cam.ty - y); if (d < bd) { bd = d; best = { arr: arr, i: i, ref: arr === cam.rp }; } };
+  cam.rp.forEach(function (p, i) { test(cam.rp, i); }); cam.ms.forEach(function (m) { m.pts.forEach(function (p, i) { test(m.pts, i); }); }); return best;
+}
+function camAdd(x, y) {
+  var q = camS2I(x, y); if (q[0] < 0 || q[1] < 0 || q[0] > cam.iw || q[1] > cam.ih) return;
+  var p = { x: q[0], y: q[1], s: 1 };
+  if (cam.rp.length < 4) { var sn = cam.snap && camSnap(p, 10 / cam.scale); p.s = camSig(sn); cam.rp.push(p); } else { p.s = camSig(false); camCur().pts.push(p); }
+  camUI(); camCompute(); camDraw();
+}
+function camUndo() {
+  var m = cam.ms[cam.ms.length - 1]; while (m && !m.pts.length) { cam.ms.pop(); m = cam.ms[cam.ms.length - 1]; }
+  if (m) m.pts.pop(); else cam.rp.pop(); camUI(); camCompute(); camDraw();
+}
+function camHint() {
+  var L = f1(cam.ref.L).replace(',0', ''), n = cam.rp.length;
+  if (n < 4) return ['① Chạm một góc của vật chuẩn', '② Chạm góc kề, đi dọc theo cạnh DÀI (' + L + ' mm)', '③ Chạm góc tiếp theo (đi vòng quanh)', '④ Chạm góc cuối'][n] + ' · ' + cam.ref.name;
+  return cam.k === 'len' ? 'Chạm các điểm cần đo chiều dài (nhiều điểm = đường gấp khúc). Kéo điểm để chỉnh.' : 'Chạm các đỉnh của vùng cần đo diện tích. Kéo điểm để chỉnh.';
+}
+function camUI() {
+  if (!cam) return; $('camHint').textContent = camHint(); var ready = cam.rp.length === 4;
+  $('camK1').classList.toggle('on', cam.k === 'len'); $('camK2').classList.toggle('on', cam.k === 'area'); $('camSnap').classList.toggle('on', cam.snap);
+  ['camK1', 'camK2', 'camNew', 'camNote', 'camImg', 'camCopy'].forEach(function (id) { $(id).disabled = !ready; });
+}
+function camCompute() {
+  cam.res = []; cam.warn = []; if (cam.rp.length < 4) { camRes(); return; }
+  cam.ms.forEach(function (m, i) { if (m.pts.length < (m.k === 'len' ? 2 : 3)) return; var st = camStat(m); if (!st) return; cam.res.push({ i: i, m: m, v: st.v, e: st.e, L: String.fromCharCode(65 + (i % 26)) }); });
+  cam.warn = camQuality(); camRes();
+}
+function camResText(r) { return r.L + ' · ' + (r.m.k === 'len' ? 'Dài ' + camFmtL(r.v, r.e) : 'Diện tích ' + camFmtA(r.v, r.e)); }
+function camRes() {
+  var h = '', p = sel;
+  cam.res.forEach(function (r) {
+    h += '<div class="cr"><b style="color:' + CAMC[r.i % CAMC.length] + '">' + camResText(r) + '</b>';
+    if (r.m.k === 'area' && p) { var gA = gAreaOf(ringLL(p)); h += '<small>So với thửa ' + esc(p.thua || p.id) + ': DT nhãn ' + f1(p.dtNhan) + ' m² (lệch ' + f1((r.v / 1e6 - p.dtNhan) / (p.dtNhan || 1) * 100) + '%) · theo ranh bản đồ ' + f1(gA) + ' m² (lệch ' + f1((r.v / 1e6 - gA) / (gA || 1) * 100) + '%)</small>'; }
+    h += '</div>';
+  });
+  cam.warn.forEach(function (w) { h += '<div class="cw">&#9888; ' + esc(w) + '</div>'; });
+  $('camRes').innerHTML = h; $('camRes').style.display = h ? 'block' : 'none';
+}
+var CAMC = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#fb7185'];
+function camDraw() {
+  if (!cam) return; var c = $('camCv'), x = c.getContext('2d'), s = cam.scale, tx = cam.tx, ty = cam.ty, i;
+  x.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0); x.fillStyle = '#000'; x.fillRect(0, 0, cam.W, cam.H); x.drawImage(cam.img, tx, ty, cam.iw * s, cam.ih * s);
+  var P = function (p) { return [p.x * s + tx, p.y * s + ty]; }, H = cam.rp.length === 4 ? camH(cam.rp.map(function (p) { return [p.x, p.y]; }), camPlane()) : null;
+  var txt = function (t, a, b, col) { x.font = '600 13px -apple-system,sans-serif'; x.lineWidth = 3.5; x.strokeStyle = '#000c'; x.strokeText(t, a, b); x.fillStyle = col || '#fff'; x.fillText(t, a, b); };
+  var dot = function (a, col, lab) { x.beginPath(); x.arc(a[0], a[1], 6.5, 0, 6.2832); x.fillStyle = col; x.fill(); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke(); if (lab) txt(lab, a[0] + 9, a[1] - 9, '#fde047'); };
+  if (cam.rp.length) { x.beginPath(); cam.rp.forEach(function (p, k) { var a = P(p); k ? x.lineTo(a[0], a[1]) : x.moveTo(a[0], a[1]); }); if (cam.rp.length === 4) { x.closePath(); x.fillStyle = '#facc1522'; x.fill(); } x.lineWidth = 2; x.strokeStyle = '#facc15'; x.stroke(); cam.rp.forEach(function (p, k) { dot(P(p), '#eab308', String(k + 1)); }); }
+  cam.ms.forEach(function (m, mi) {
+    if (!m.pts.length) return; var col = CAMC[mi % CAMC.length], L = String.fromCharCode(65 + (mi % 26)); x.beginPath(); m.pts.forEach(function (p, k) { var a = P(p); k ? x.lineTo(a[0], a[1]) : x.moveTo(a[0], a[1]); });
+    if (m.k === 'area' && m.pts.length > 2) { x.closePath(); x.fillStyle = col + '33'; x.fill(); } x.lineWidth = 2.5; x.strokeStyle = col; x.stroke();
+    if (m.k === 'len' && H) for (i = 1; i < m.pts.length; i++) { var q0 = camAp(H, m.pts[i - 1].x, m.pts[i - 1].y), q1 = camAp(H, m.pts[i].x, m.pts[i].y), d = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]), a = P(m.pts[i - 1]), b = P(m.pts[i]); txt(d >= 1000 ? f2(d / 1000) + ' m' : f1(d / 10) + ' cm', (a[0] + b[0]) / 2 + 4, (a[1] + b[1]) / 2 - 6, col); }
+    m.pts.forEach(function (p, k) { dot(P(p), col, k === 0 ? L : ''); });
+  });
+  var lp = cam.loupe; if (lp) {   // kính lúp lấy từ ảnh gốc
+    var r = 56, lx = Math.max(r + 4, Math.min(cam.W - r - 4, lp.x)), ly = lp.y - 100 < r ? lp.y + 100 : lp.y - 100, ip = camS2I(lp.x, lp.y), half = Math.max(10, 28 / cam.scale / 2 * 1.0);
+    x.save(); x.beginPath(); x.arc(lx, ly, r, 0, 6.2832); x.clip(); x.fillStyle = '#000'; x.fillRect(lx - r, ly - r, 2 * r, 2 * r); x.drawImage(cam.img, ip[0] - half, ip[1] - half, 2 * half, 2 * half, lx - r, ly - r, 2 * r, 2 * r); x.restore();
+    x.lineWidth = 2.5; x.strokeStyle = '#fff'; x.beginPath(); x.arc(lx, ly, r, 0, 6.2832); x.stroke(); x.strokeStyle = '#ef4444'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(lx - 14, ly); x.lineTo(lx + 14, ly); x.moveTo(lx, ly - 14); x.lineTo(lx, ly + 14); x.stroke();
+  }
+}
+function camPtrDown(e) {
+  if (!cam) return; var cv = $('camCv'), r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; try { cv.setPointerCapture(e.pointerId); } catch (er) { }
+  cam.ptr[e.pointerId] = { x: x, y: y }; var ids = Object.keys(cam.ptr);
+  if (ids.length >= 2) { var a = cam.ptr[ids[0]], b = cam.ptr[ids[1]]; cam.pin = { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), s: cam.scale }; cam.drag = null; cam.loupe = null; cam.tap = false; cam.pinMid = [(a.x + b.x) / 2, (a.y + b.y) / 2]; cam.pinImg = camS2I(cam.pinMid[0], cam.pinMid[1]); return; }
+  cam.drag = camHit(x, y); cam.tap = !cam.drag; cam.moved = 0; cam.down = { x: x, y: y }; if (cam.drag) { cam.loupe = { x: x, y: y }; camDraw(); }
+}
+function camPtrMove(e) {
+  if (!cam || !cam.ptr[e.pointerId]) return; var cv = $('camCv'), r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, o = cam.ptr[e.pointerId], dx = x - o.x, dy = y - o.y; cam.ptr[e.pointerId] = { x: x, y: y }; var ids = Object.keys(cam.ptr);
+  if (cam.pin && ids.length >= 2) { var a = cam.ptr[ids[0]], b = cam.ptr[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; cam.scale = Math.max(cam.fit * 0.6, Math.min(24, cam.pin.s * d / cam.pin.d)); cam.tx = mx - cam.pinImg[0] * cam.scale; cam.ty = my - cam.pinImg[1] * cam.scale; camDraw(); return; }
+  if (ids.length !== 1) return;
+  if (cam.drag) { var q = camS2I(x, y), p = cam.drag.arr[cam.drag.i]; p.x = Math.max(0, Math.min(cam.iw, q[0])); p.y = Math.max(0, Math.min(cam.ih, q[1])); cam.loupe = { x: x, y: y }; camDraw(); }
+  else { cam.moved += Math.abs(dx) + Math.abs(dy); cam.tx += dx; cam.ty += dy; camDraw(); }
+}
+function camPtrUp(e) {
+  if (!cam || !cam.ptr[e.pointerId]) return; var o = cam.ptr[e.pointerId]; delete cam.ptr[e.pointerId]; var left = Object.keys(cam.ptr).length;
+  if (cam.pin) { if (left < 2) { cam.pin = null; cam.tap = false; } if (left === 0) cam.drag = null; return; }
+  if (left) return;
+  if (cam.drag) { var p = cam.drag.arr[cam.drag.i], sn = false; if (cam.drag.ref && cam.snap) sn = camSnap(p, 10 / cam.scale); p.s = camSig(sn); cam.drag = null; cam.loupe = null; camCompute(); camDraw(); return; }
+  if (cam.tap && cam.moved < 8 && e.type === 'pointerup') camAdd(o.x, o.y);
+  cam.tap = false;
+}
+function camWheel(e) {
+  if (!cam) return; e.preventDefault(); var r = $('camCv').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, ip = camS2I(x, y), f = e.deltaY < 0 ? 1.25 : 0.8;
+  cam.scale = Math.max(cam.fit * 0.6, Math.min(24, cam.scale * f)); cam.tx = x - ip[0] * cam.scale; cam.ty = y - ip[1] * cam.scale; camDraw();
+}
+function camAllText() {
+  var t = 'Đo ảnh ' + stamp() + ' (' + cam.ref.name + '): ' + cam.res.map(camResText).join('; ');
+  return t;
+}
+function camSaveNote() {
+  if (!cam.res.length) { toast('Chưa có phép đo nào'); return; } if (!sel) { toast('Chưa chọn thửa. Đóng, chọn thửa rồi mở lại, hoặc dùng Sao chép.'); return; }
+  var p = sel, old = noteOf(p), t = camAllText(); setEdit(p, { note: old ? old + '\n' + t : t }); toast('Đã ghi vào ghi chú thửa ' + (p.thua || p.id));
+}
+function camSaveImg() {
+  var k = Math.min(1, 2200 / Math.max(cam.iw, cam.ih)), c = document.createElement('canvas'); c.width = Math.round(cam.iw * k); c.height = Math.round(cam.ih * k); var x = c.getContext('2d'); x.drawImage(cam.img, 0, 0, c.width, c.height);
+  var P = function (p) { return [p.x * k, p.y * k]; }, fs = Math.max(14, c.width / 55), H = cam.rp.length === 4 ? camH(cam.rp.map(function (p) { return [p.x, p.y]; }), camPlane()) : null, i;
+  var txt = function (t, a, b, col) { x.font = '700 ' + fs + 'px sans-serif'; x.lineWidth = fs / 4; x.strokeStyle = '#000'; x.strokeText(t, a, b); x.fillStyle = col; x.fillText(t, a, b); };
+  x.lineWidth = fs / 8; x.strokeStyle = '#facc15'; x.beginPath(); cam.rp.forEach(function (p, j) { var a = P(p); j ? x.lineTo(a[0], a[1]) : x.moveTo(a[0], a[1]); }); if (cam.rp.length === 4) x.closePath(); x.stroke();
+  cam.ms.forEach(function (m, mi) { if (!m.pts.length) return; var col = CAMC[mi % CAMC.length]; x.strokeStyle = col; x.beginPath(); m.pts.forEach(function (p, j) { var a = P(p); j ? x.lineTo(a[0], a[1]) : x.moveTo(a[0], a[1]); }); if (m.k === 'area' && m.pts.length > 2) x.closePath(); x.stroke();
+    if (m.k === 'len' && H) for (i = 1; i < m.pts.length; i++) { var q0 = camAp(H, m.pts[i - 1].x, m.pts[i - 1].y), q1 = camAp(H, m.pts[i].x, m.pts[i].y), d = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]), a = P(m.pts[i - 1]), b = P(m.pts[i]); txt(d >= 1000 ? f2(d / 1000) + ' m' : f1(d / 10) + ' cm', (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, col); }
+    var f = P(m.pts[0]); cam.res.forEach(function (r) { if (r.m === m) txt(camResText(r), f[0] + fs / 2, f[1] - fs / 2, col); }); });
+  txt('GPMB · ' + stamp() + (sel ? ' · thửa ' + (sel.thua || sel.id) : ''), fs / 2, c.height - fs / 2, '#fff');
+  c.toBlob(function (b) { saveBlob(b, 'do_anh_' + stamp().replace(/[^0-9]/g, '').slice(0, 12) + '.jpg'); }, 'image/jpeg', 0.9);
+}
+var _cv = $('camCv');
+_cv.addEventListener('pointerdown', camPtrDown); _cv.addEventListener('pointermove', camPtrMove); _cv.addEventListener('pointerup', camPtrUp); _cv.addEventListener('pointercancel', camPtrUp); _cv.addEventListener('wheel', camWheel, { passive: false });
+window.addEventListener('resize', function () { if (cam) { var f = cam.scale / cam.fit; camSize(); var o = cam.fit; camFitView(); cam.scale = cam.fit * f; cam.tx = (cam.W - cam.iw * cam.scale) / 2; cam.ty = (cam.H - cam.ih * cam.scale) / 2; camDraw(); } });
+$('camX').onclick = camClose; $('camHelp').onclick = camTips;
+$('camK1').onclick = function () { cam.k = 'len'; camUI(); }; $('camK2').onclick = function () { cam.k = 'area'; camUI(); };
+$('camNew').onclick = function () { var m = cam.ms[cam.ms.length - 1]; if (m && m.pts.length) cam.ms.push({ k: cam.k, pts: [] }); camUI(); toast('Phép đo mới: chạm các điểm'); };
+$('camUndo').onclick = camUndo; $('camNote').onclick = camSaveNote; $('camImg').onclick = camSaveImg;
+$('camCopy').onclick = function () { var t = camAllText(); try { navigator.clipboard.writeText(t); toast('Đã sao chép'); } catch (e) { toast(t); } };
+$('camSnap').onclick = function () { cam.snap = !cam.snap; camUI(); };
+$('camReset').onclick = function () { cam.rp = []; cam.ms = []; camUI(); camCompute(); camDraw(); };
+$('camFit').onclick = function () { camFitView(); camDraw(); };
+$('mCam').onclick = function () { $('menu').classList.add('hide'); camStart(); };
+$('fCam').onchange = $('fCamG').onchange = function () { var f = this.files && this.files[0]; this.value = ''; if (!f) return; closeDlg(); camLoad(f); };
+
 syncBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
 })();

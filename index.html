@@ -34,7 +34,26 @@
 <input type="file" id="fDxf2" accept=".dxf,.dwg,.dgn" hidden>
 <div id="attr"></div>
 
+<input type="file" id="fCam" accept="image/*" capture="environment" hidden>
+<input type="file" id="fCamG" accept="image/*" hidden>
+<div id="cam" class="hide">
+  <canvas id="camCv"></canvas>
+  <div id="camTop"><button id="camX" class="xbtn" aria-label="Đóng">&#10005;</button><div id="camHint"></div><button id="camHelp" class="xbtn" aria-label="Mẹo">?</button></div>
+  <div id="camBot">
+    <div id="camRes"></div>
+    <div class="cbar"><button id="camK1" class="on">&#128207; Đo dài</button><button id="camK2">&#9647; Diện tích</button><button id="camNew">+ Phép đo mới</button><button id="camUndo">&#8630; Hoàn tác</button></div>
+    <div class="cbar"><button id="camNote">&#128190; Ghi vào thửa</button><button id="camImg">&#128247; Lưu ảnh</button><button id="camCopy">&#128203; Sao chép</button></div>
+    <div class="cbar"><button id="camSnap" class="on">Bám góc</button><button id="camFit">Vừa khung</button><button id="camReset">Làm lại vật chuẩn</button></div>
+  </div>
+</div>
+<div id="vp" class="hide">
+  <div class="vrow"><button id="vMic" class="vmic" aria-label="Nói">&#127908;</button><div class="vtx"><div id="vHeard">Bấm micro và nói lệnh…</div><div id="vRes"></div></div><button id="vQ" class="xbtn" aria-label="Các lệnh">?</button><button id="vX" class="xbtn" aria-label="Đóng">&#10005;</button></div>
+  <div id="vList"></div><div id="vHelp" class="hide"></div>
+  <div class="vrow"><input id="vTxt" type="text" placeholder="Hoặc gõ / đọc chính tả: thửa 125 tờ 3" autocomplete="off" autocapitalize="off" enterkeyhint="send"><button id="vSend" class="pri">Gửi</button></div>
+  <div class="vopt"><label><input type="checkbox" id="vSpk"> Đọc kết quả</label><label><input type="checkbox" id="vHf"> Nghe liên tục</label></div>
+</div>
 <div id="fab">
+  <button id="bVoice" class="fb" aria-label="Điều khiển bằng giọng nói">&#127908;</button>
   <button id="bLoc" class="fb" aria-label="Vị trí của tôi">&#9737;</button>
   <button id="bFit" class="fb" aria-label="Xem toàn bộ">&#9974;</button>
   <button id="bTool" class="fb" aria-label="Đo vẽ">&#128207;</button>
@@ -74,6 +93,7 @@
       <button class="tile" id="mCmp"><i>&#8660;</i><span>So sánh bản đồ</span></button>
       <button class="tile" id="mBld"><i>&#127968;</i><span>Lớp nhà</span></button>
       <button class="tile" id="mCm"><i>&#129517;</i><span>Kinh tuyến trục (tỉnh)</span></button>
+      <button class="tile wide" id="mCam"><i>&#128207;</i><span>Đo thực địa bằng camera</span></button>
     </div>
     <div class="msec">Làm việc nhóm &amp; theo dõi</div>
     <div class="mgrid">
