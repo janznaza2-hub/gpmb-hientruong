@@ -34,7 +34,7 @@ function db() {
 function tx(store, mode, fn) {
   return db().then(function (d) { return new Promise(function (ok, err) { var t = d.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = function () { ok(r && r.result); }; t.onerror = function () { err(t.error); }; }); });
 }
-var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { dxfcfg: 1, pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1, bld: 1 };
+var curProj = 'default', projs = [{ id: 'default', name: 'Dự án 1' }], PKEYS = { dxfcfg: 1, pkg: 1, edits: 1, pins: 1, shapes: 1, tomb: 1, splits: 1, hist: 1, dxf: 1, cm: 1, bld: 1, layers: 1 };
 try { curProj = localStorage.getItem('gpmb.proj') || 'default'; var pj = JSON.parse(localStorage.getItem('gpmb.projs') || 'null'); if (pj && pj.length) projs = pj; if (!projs.some(function (q) { return q.id === curProj; })) curProj = projs[0].id; } catch (e) { }
 function projSave() { try { localStorage.setItem('gpmb.projs', JSON.stringify(projs)); localStorage.setItem('gpmb.proj', curProj); } catch (e) { } }
 function rk(k, pid) { pid = pid || curProj; return PKEYS[k] && pid !== 'default' ? 'p:' + pid + ':' + k : k; }
@@ -52,6 +52,7 @@ function photoClear(pid) { pid = pid || curProj; memPhotos = memPhotos.filter(fu
 var blds = [], bldSrc = '', bldOn = true, cutMode = 'on', dxf2 = null, cmp = { on: false, pos: 0.5, A: 'sat', B: 'cad', mode: 'swipe' }, chg = null, pdiff = null;
 var pkg = null, edits = {}, pins = [], shapes = [], splits = [], tomb = [], sel = null, selPin = null, selShape = null, tool = null, filt = [true, true, true, true, true];
 var dirtySeq = 0;
+var layers = [{ n: '0', c: '#22d3ee', on: true, lock: false }], curLayer = '0', lyr = { parcel: true, label: true, pins: true }, dxfOff = [];
 var opts = { photoLoc: false, photoStamp: false, snap: true };
 try { var _o = JSON.parse(localStorage.getItem('gpmb.opts') || 'null'); if (_o) for (var _k in _o) opts[_k] = _o[_k]; } catch (e) { }
 function saveOpts() { try { localStorage.setItem('gpmb.opts', JSON.stringify(opts)); } catch (e) { } }
@@ -188,6 +189,7 @@ function drawScene() {
   if (pkg.ranh && cutMode !== 'off') { g.setLineDash([8, 6]); g.strokeStyle = '#38bdf8'; g.lineWidth = 2.2; pkg.ranh.forEach(function (rg) { g.beginPath(); rg.pts.forEach(function (m, i) { var px = X(m[0]), py = Y(m[1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); }); g.closePath(); g.stroke(); }); g.setLineDash([]); }
   var vis = [];
   pkg.parcels.forEach(function (p) {
+    if (!lyr.parcel) return;
     if (p.bb[2] < vx0 || p.bb[0] > vx1 || p.bb[3] < vy0 || p.bb[1] > vy1) return;
     var s = stOf(p); if (!filt[s]) return; vis.push(p);
     g.beginPath(); var a = p.pts; for (var i = 0; i < a.length; i += 2) { var px = X(a[i]), py = Y(a[i + 1]); if (i) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath();
@@ -201,14 +203,14 @@ function drawScene() {
     g.fillStyle = '#facc1555'; g.fill(); g.strokeStyle = '#facc15'; g.lineWidth = 3.5; g.stroke();
   }
   g.textAlign = 'center'; g.textBaseline = 'middle'; var cntL = 0;
-  if (!cadOn) vis.forEach(function (p) {
+  if (!cadOn && lyr.label) vis.forEach(function (p) {
     var w = (p.bb[2] - p.bb[0]) * view.s, h = (p.bb[3] - p.bb[1]) * view.s, m = Math.min(w, h); if (m < 26 || cntL > 400) return; cntL++;
     var px = X(p.c[0]), py = Y(p.c[1]); g.font = 'bold 12px -apple-system,sans-serif'; g.lineWidth = 3; g.strokeStyle = '#000b'; g.fillStyle = '#fff';
     g.strokeText(p.thua || p.id, px, py); g.fillText(p.thua || p.id, px, py);
     var ow = ownerOf(p); if (m > 70 && ow) { g.font = '11px -apple-system,sans-serif'; var o = ow.length > 22 ? ow.slice(0, 21) + '…' : ow; g.strokeText(o, px, py + 15); g.fillStyle = '#e5e7eb'; g.fillText(o, px, py + 15); }
   });
   // ghim vướng mắc
-  pins.forEach(function (q) {
+  if (lyr.pins) pins.forEach(function (q) {
     var m = merc(q.lon, q.lat), px = X(m[0]), py = Y(m[1]); if (px < -20 || px > W + 20 || py < -30 || py > H + 20) return;
     g.fillStyle = q === selPin ? '#facc15' : '#ef4444'; g.strokeStyle = '#fff'; g.lineWidth = 2;
     g.beginPath(); g.moveTo(px, py); g.bezierCurveTo(px - 15, py - 14, px - 11, py - 32, px, py - 32); g.bezierCurveTo(px + 11, py - 32, px + 15, py - 14, px, py); g.fill(); g.stroke();
@@ -655,12 +657,12 @@ function toolAdd(px, py) {
   tool.pts.push(unmerc(x, y)); toolHud(); draw();
 }
 function textSave() {
-  var pt = tool.pts[0]; if (!pt) return;
+  var pt = tool.pts[0]; if (!pt) return; if (!lyCanDraw()) return;
   dialog('<h3>Đặt chữ trên bản đồ</h3><input id="shl" placeholder="Nội dung chữ" style="padding:11px;border-radius:10px;border:0;background:#ffffff14;color:#fff;font-size:16px"><button id="shOk" class="pri">Lưu</button><button id="shNo">Hủy</button>');
   $('shNo').onclick = function () { closeDlg(); tool.pts = []; toolHud(); draw(); };
   $('shOk').onclick = function () {
     var v = $('shl').value.trim(); if (!v) { toast('Chưa nhập chữ'); return; }
-    shapes.push({ id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: 'text', pts: [pt], color: tool.color || '', label: v, time: stamp(), _d: ++dirtySeq });
+    shapes.push({ id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: 'text', pts: [pt], color: tool.color || '', layer: curLayer, label: v, time: stamp(), _d: ++dirtySeq });
     kvSet('shapes', shapes); closeDlg(); tool.pts = []; toolHud(); draw(); toast('Đã đặt chữ'); header(); schedulePush();
   };
 }
@@ -668,6 +670,7 @@ function toolSave() {
   if (!tool) return; if (tool.mode === 'split') { splitPreview(); return; } if (tool.mode === 'merge') { mergePreview(); return; }
   if (tool.mode === 'text') { textSave(); return; }
   if (tool.mode === 'bframe') { bframeDone(); return; }
+  if (!lyCanDraw()) return;
   var poly = tool.mode === 'poly' || tool.mode === 'rect' || tool.mode === 'circ' || tool.mode === 'house', n = tool.pts.length, pp = derive();
   if ((tool.mode === 'rect' || tool.mode === 'circ') && n < 2) { toast('Chưa đủ điểm để lưu'); return; }
   if (pp.length < (poly ? 3 : 2)) { toast('Chưa đủ điểm để lưu'); return; }
@@ -676,7 +679,7 @@ function toolSave() {
   $('shNo').onclick = closeDlg;
   var isH = tool.mode === 'house';
   $('shOk').onclick = function () {
-    var sh = { id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: poly ? 'poly' : 'line', pts: pp.slice(), color: tool.color || '', label: $('shl').value, time: stamp(), _d: ++dirtySeq };
+    var sh = { id: 'S' + Date.now() + Math.floor(Math.random() * 1000), kind: poly ? 'poly' : 'line', pts: pp.slice(), color: tool.color || '', layer: curLayer, label: $('shl').value, time: stamp(), _d: ++dirtySeq };
     if (isH) sh.house = 1;
     shapes.push(sh); kvSet('shapes', shapes); closeDlg(); var m0 = tool.mode, c0 = tool.color; toolStop(); if (m0 === 'rect' || m0 === 'circ' || m0 === 'house') { toolStart(m0); tool.color = c0; } toast('Đã lưu hình vẽ'); header(); schedulePush();
   };
@@ -712,7 +715,7 @@ $('tSnap').checked = !!opts.snap;
 Array.prototype.forEach.call($('mbar').querySelectorAll('[data-c]'), function (b) { b.style.background = b.getAttribute('data-c'); b.onclick = function () { if (tool) tool.color = b.getAttribute('data-c'); Array.prototype.forEach.call($('mbar').querySelectorAll('[data-c]'), function (x) { x.classList.toggle('on', x === b); }); }; });
 
 
-// ---------------------------------------------------------------- VẼ NHÀ BẰNG TÂM NGẮM (v52)
+// ---------------------------------------------------------------- VẼ NHÀ BẰNG TÂM NGẮM (v53)
 // Di bản đồ cho dấu + ở giữa màn hình trùng góc nhà, bấm "Chốt điểm". App hiện chiều dài từng cạnh, số đỉnh và diện tích.
 function f2n(v) { return (+v).toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function azOf(a, b) { var la = (a[1] + b[1]) / 2 * D2R, dx = (b[0] - a[0]) * D2R * Math.cos(la), dy = (b[1] - a[1]) * D2R; return (Math.atan2(dx, dy) / D2R + 360) % 360; }
@@ -772,7 +775,8 @@ function pathLL(ll, closed) { g.beginPath(); ll.forEach(function (p, i) { var m 
 function drawShapes() {
   g.lineJoin = 'round'; g.setLineDash([]);
   shapes.forEach(function (sh) {
-    var poly = sh.kind === 'poly', on = sh === selShape, col = sh.color || '#22d3ee';
+    if (!lyShow(sh)) return;
+    var poly = sh.kind === 'poly', on = sh === selShape, col = sh.color || lyCol(sh);
     if (sh.kind === 'text') {
       var tm = merc(sh.pts[0][0], sh.pts[0][1]); g.font = 'bold 15px -apple-system,sans-serif'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = '#000c'; g.fillStyle = on ? '#facc15' : col;
       g.strokeText(sh.label || '', X(tm[0]), Y(tm[1])); g.fillText(sh.label || '', X(tm[0]), Y(tm[1])); return;
@@ -805,7 +809,7 @@ function drawShapes() {
 function distSeg(px, py, ax, ay, bx, by) { var dx = bx - ax, dy = by - ay, t = dx * dx + dy * dy ? ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy) : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); }
 function hitShape(px, py) {
   for (var i = shapes.length - 1; i >= 0; i--) {
-    var sh = shapes[i]; if (sh.kind === 'text') { var tm = merc(sh.pts[0][0], sh.pts[0][1]); if (Math.abs(px - X(tm[0])) < 6 * (sh.label || '').length + 10 && Math.abs(py - Y(tm[1])) < 16) return sh; continue; }
+    var sh = shapes[i]; if (!lyShow(sh) || lyLocked(sh)) continue; if (sh.kind === 'text') { var tm = merc(sh.pts[0][0], sh.pts[0][1]); if (Math.abs(px - X(tm[0])) < 6 * (sh.label || '').length + 10 && Math.abs(py - Y(tm[1])) < 16) return sh; continue; }
     var poly = sh.kind === 'poly', sc = sh.pts.map(function (p) { var m = merc(p[0], p[1]); return [X(m[0]), Y(m[1])]; }), n = sc.length;
     for (var j = 0; j < n - (poly ? 0 : 1); j++) { var a = sc[j], b = sc[(j + 1) % n]; if (distSeg(px, py, a[0], a[1], b[0], b[1]) < 14) return sh; }
   }
@@ -813,10 +817,10 @@ function hitShape(px, py) {
 }
 function showShape(sh) {
   selShape = sh; sel = null; selPin = null; draw(); var poly = sh.kind === 'poly';
-  if (sh.kind === 'text') { var h0 = '<h2>&#9998; Chữ ghi chú</h2><div class="sub">' + esc(sh.time) + '</div><textarea id="shn">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button></div>'; $('sBody').innerHTML = h0; openSheet(); $('shn').onchange = function () { sh.label = this.value; sh._d = ++dirtySeq; kvSet('shapes', shapes); draw(); schedulePush(); toast('Đã lưu'); }; $('shDel').onclick = function () { if (confirm('Xóa chữ này?')) { shapes.splice(shapes.indexOf(sh), 1); tomb.push({ kind: 'shape', id: sh.id }); kvSet('shapes', shapes); kvSet('tomb', tomb); selShape = null; hideSheet(); draw(); schedulePush(); } }; return; }
+  if (sh.kind === 'text') { var h0 = '<h2>&#9998; Chữ ghi chú</h2><div class="sub">' + esc(sh.time) + '</div>' + lySel(sh) + '<textarea id="shn">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button></div>'; $('sBody').innerHTML = h0; openSheet(); $('shn').onchange = function () { sh.label = this.value; sh._d = ++dirtySeq; kvSet('shapes', shapes); draw(); schedulePush(); toast('Đã lưu'); }; $('shDel').onclick = function () { if (confirm('Xóa chữ này?')) { shapes.splice(shapes.indexOf(sh), 1); tomb.push({ kind: 'shape', id: sh.id }); kvSet('shapes', shapes); kvSet('tomb', tomb); selShape = null; hideSheet(); draw(); schedulePush(); } }; return; }
   var h = '<h2>' + (poly ? '&#9645; Vùng vẽ' : '&#9473; Đường vẽ') + '</h2><div class="sub">' + esc(sh.time) + '</div><div class="kv">' + (poly ? '<div><small>Diện tích</small><b>' + fa(areaOf(sh.pts)) + '</b></div><div><small>Chu vi</small>' + fm(lenOf(sh.pts, true)) + '</div>' : '<div><small>Chiều dài</small><b>' + fm(lenOf(sh.pts, false)) + '</b></div><div><small>Số điểm</small>' + sh.pts.length + '</div>') + '</div>';
   if (sh.house) h += houseEdges(sh);
-  h += '<textarea id="shn" placeholder="Nhãn / ghi chú">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button><button id="shZ">Xem trên bản đồ</button></div>';
+  h += lySel(sh) + '<textarea id="shn" placeholder="Nhãn / ghi chú">' + esc(sh.label || '') + '</textarea><div class="acts"><button id="shDel" class="warn">Xóa</button><button id="shZ">Xem trên bản đồ</button></div>';
   $('sBody').innerHTML = h; openSheet();
   $('shn').onchange = function () { sh.label = this.value; sh._d = ++dirtySeq; kvSet('shapes', shapes); draw(); schedulePush(); toast('Đã lưu'); };
   $('shDel').onclick = function () { if (confirm('Xóa hình vẽ này?')) { shapes.splice(shapes.indexOf(sh), 1); tomb.push({ kind: 'shape', id: sh.id }); kvSet('shapes', shapes); kvSet('tomb', tomb); selShape = null; hideSheet(); draw(); schedulePush(); } };
@@ -866,14 +870,14 @@ cv.addEventListener('wheel', function (e) {
 
 function tap(px, py) {
   if (tool) { if (tool.mode !== 'house') toolAdd(px, py); return; }
-  if (!pkg) return;
   var hs = hitShape(px, py); if (hs) { showShape(hs); return; }
+  if (!pkg) return;
   // ghim trước
-  for (var i = pins.length - 1; i >= 0; i--) {
+  for (var i = lyr.pins ? pins.length - 1 : -1; i >= 0; i--) {
     var m = merc(pins[i].lon, pins[i].lat), dx = X(m[0]) - px, dy = Y(m[1]) - 18 - py; if (dx * dx + dy * dy < 24 * 24) { showPin(pins[i]); return; }
   }
   var x = wx(px), y = wy(py), best = null, ba = 1e30;
-  pkg.parcels.forEach(function (p) { if (!filt[stOf(p)] || x < p.bb[0] || x > p.bb[2] || y < p.bb[1] || y > p.bb[3]) return; if (pip(p, x, y)) { var a = (p.bb[2] - p.bb[0]) * (p.bb[3] - p.bb[1]); if (a < ba) { ba = a; best = p; } } });
+  pkg.parcels.forEach(function (p) { if (!lyr.parcel || !filt[stOf(p)] || x < p.bb[0] || x > p.bb[2] || y < p.bb[1] || y > p.bb[3]) return; if (pip(p, x, y)) { var a = (p.bb[2] - p.bb[0]) * (p.bb[3] - p.bb[1]); if (a < ba) { ba = a; best = p; } } });
   if (best) select(best, false); else { sel = null; selPin = null; hideSheet(); draw(); }
 }
 
@@ -2045,7 +2049,7 @@ function buildParcelsFromDrawing(o, cm) {
       parcels.push({ id: id2, to: o.to || '', thua: String(mx), loai: '', owner: '', dtNhan: Math.round(q.a * 10) / 10, dtThuHoi: 0, dtConLai: Math.round(q.a * 10) / 10, status: 0, note: 'Không có nhãn số thửa trong bản vẽ' + (pl.tm > 0 ? '; dựng với khe hở ' + pl.tm + ' m' : ''), ring: q.ll.concat([q.ll[0]]) });
     }); });
   }
-  var info = 'v52 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
+  var info = 'v53 · Ranh thửa: ' + (o.lines[0] || '?') + ' (' + segs.length + ' nét)' + (o.ranh ? ' · Ranh thu hồi: ' + o.ranh + ' (' + regs.length + ' vùng)' : '') + ' · nhãn xét ' + consL.length + '/' + labels.length;
   if (parcels.length <= 2 && consL.length >= 10) throw new Error('Chỉ dựng được ' + parcels.length + ' thửa trong khi có ' + consL.length + ' nhãn cần xét. ' + info + '. Hãy kiểm tra: "Ranh thửa" phải là layer chứa ranh các thửa (nhiều nét), KHÔNG phải layer ranh dự án; ranh dự án chọn ở dòng "Ranh thu hồi / dự án".');
   var ncut = 0, tcut = 0;
   if (regs.length && cm) {
@@ -2121,7 +2125,7 @@ function layerDialog(goCut) {
   var row = function (id, cap, key) { return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">' + cap + '</span><select id="' + id + '" style="flex:1;min-width:0">' + opt(v(key)) + '</div>'; };
   var centRow = function (v) { var il = insLayers(), cur = cfg && cfg.cent !== undefined ? cfg.cent : detectCent(), o = '<option value=""></option>'; Object.keys(il).sort().forEach(function (k) { o += '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + il[k] + ' block)</option>'; }); return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><span style="flex:0 0 42%;font-size:13px">Tâm thửa CENTRD (block)</span><select id="lyCent" style="flex:1;min-width:0">' + o + '</select></div>'; };
   var tot = 0; ls.forEach(function (k) { tot += dxf.layers[k].L.length + dxf.layers[k].T.length; });
-  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v52</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
+  dialog('<h3>Chọn layer trong bản vẽ <small style="font-weight:400;font-size:12px;color:#9aa0b8">· app v53</small></h3><p style="font-size:13px">' + esc(dxf.name) + ' (' + tot + ' đối tượng). Đã tự nhận dạng theo nội dung layer; sửa nếu cần. Để trống = bỏ qua.</p>' +
     row('lyLine', 'Ranh thửa', 'line') + row('lyNum', 'Nhãn / số thửa', 'num') + row('lyLand', 'Loại đất', 'land') + row('lyArea', 'Diện tích', 'area') + row('lyExtra', 'Ranh bổ sung (khi thửa hở)', 'extra') + row('lyRanh', 'Ranh thu hồi / dự án (polyline kín)', 'ranh') + centRow(v) +
     '<div style="padding:6px 0">Số tờ (tùy chọn): <input id="lyTo" style="width:70px" value="' + esc(cfg && cfg.to || '') + '"></div><label style="display:block;padding:4px 0;font-size:13px"><input type="checkbox" id="lyUnl"' + (cfg && cfg.unl ? ' checked' : '') + '> Tạo cả ô không có số thửa (đặt tên K1, K2…)</label><div id="lyOut"></div>' +
     '<p style="font-size:12px;color:#9aa0b8">Nếu chọn <b>Ranh thu hồi / dự án</b>: chỉ dựng các thửa nằm gần ranh đó và tính luôn diện tích thu hồi (nhanh và chính xác hơn dựng cả bản vẽ). Ranh thu hồi phải là layer riêng, không trùng layer ranh thửa.</p><button id="lyBuild" class="pri">' + (pkg ? 'Dựng lại thửa từ bản vẽ' : 'Dựng thửa') + '</button><button id="lyCut"' + '>Tính thu hồi</button><button id="lyNo">Đóng</button>');
@@ -2434,13 +2438,104 @@ function demo() {
 // ---------------------------------------------------------------- khởi động
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', function () { setTimeout(resize, 250); });
 resize();
-Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf'), kvGet('dxfcfg'), kvGet('bld')]).then(function (r) {
+Promise.all([kvGet('pkg'), kvGet('edits'), kvGet('pins'), kvGet('shapes'), kvGet('tomb'), kvGet('splits'), kvGet('hist'), kvGet('dxf'), kvGet('dxfcfg'), kvGet('bld'), kvGet('layers')]).then(function (r) {
   if (r[9] && r[9].items) bldSet(r[9].items, r[9].src, true);
   hist = r[6] || []; dxf = r[7] || null; layerCfg = r[8] || null; edits = r[1] || {}; pins = r[2] || []; shapes = r[3] || []; tomb = r[4] || []; splits = r[5] || [];
+  var LY = r[10]; if (LY) { if (LY.u && LY.u.length) layers = LY.u; curLayer = LY.cur || '0'; for (var lk in (LY.sys || {})) lyr[lk] = LY.sys[lk]; dxfOff = LY.dxfOff || []; } lyEnsure(); dxfApply(); lyBtnText();
   if (r[0] && r[0].parcels) { try { setPkg(r[0]); } catch (e) { toast('Gói lưu trên máy bị lỗi'); } } else { header(); fit(); }
 });
 
-// ================================================================ ĐIỀU KHIỂN BẰNG GIỌNG NÓI (v52)
+// ================================================================ QUẢN LÝ LỚP (v53) – như bản vẽ AutoCAD
+// Lớp bản vẽ (người dùng): bật/tắt, khóa, màu theo lớp, lớp hiện hành, thêm/đổi tên/xóa, chuyển đối tượng sang lớp khác.
+// Lớp hệ thống: thửa, số thửa + tên chủ, ghim vướng mắc, nhà, ranh thu hồi. Lớp DXF nền: bật/tắt từng layer.
+var LY_COL = ['#22d3ee', '#f43f5e', '#facc15', '#22c55e', '#f97316', '#a78bfa', '#ffffff', '#38bdf8'];
+function lyGet(n) { n = n || '0'; for (var i = 0; i < layers.length; i++) if (layers[i].n === n) return layers[i]; return null; }
+function lyEnsure() {
+  if (!lyGet('0')) layers.unshift({ n: '0', c: '#22d3ee', on: true, lock: false });
+  shapes.forEach(function (sh) { var n = sh.layer || '0'; if (!lyGet(n)) layers.push({ n: n, c: LY_COL[layers.length % LY_COL.length], on: true, lock: false }); });
+  if (!lyGet(curLayer)) curLayer = '0';
+}
+function lySave() { kvSet('layers', { u: layers, cur: curLayer, sys: lyr, dxfOff: dxfOff }); }
+function lyShow(sh) { var l = lyGet(sh.layer); return !l || l.on; }
+function lyLocked(sh) { var l = lyGet(sh.layer); return !!(l && l.lock); }
+function lyCol(sh) { var l = lyGet(sh.layer); return (l && l.c) || '#22d3ee'; }
+function lyCount(n) { var c = 0; shapes.forEach(function (sh) { if ((sh.layer || '0') === n) c++; }); return c; }
+function lyCanDraw() {
+  var l = lyGet(curLayer); if (!l) return true;
+  if (!l.on) { toast('Lớp hiện hành "' + l.n + '" đang tắt: bật lớp hoặc chọn lớp khác'); return false; }
+  if (l.lock) { toast('Lớp hiện hành "' + l.n + '" đang khóa'); return false; }
+  return true;
+}
+function dxfApply() { if (!dxf) return; Object.keys(dxf.layers).forEach(function (k) { if (dxfOff.indexOf(k) >= 0) dxf.layers[k].on = false; }); }
+function lySel(sh) {
+  return '<label style="display:block;font-size:12.5px;color:#9aa0b8;margin:6px 0 2px">Lớp<select id="shLy" style="' + INP + '">' + layers.map(function (l) { return '<option value="' + esc(l.n) + '"' + (l.n === (sh.layer || '0') ? ' selected' : '') + '>' + esc(l.n) + '</option>'; }).join('') + '</select></label>';
+}
+$('sBody').addEventListener('change', function (e) {
+  if (!e.target || e.target.id !== 'shLy' || !selShape) return;
+  selShape.layer = e.target.value; selShape._d = ++dirtySeq; kvSet('shapes', shapes); schedulePush(); draw(); toast('Đã chuyển sang lớp ' + selShape.layer);
+});
+function lyTouch() { lySave(); draw(); }
+function lyBtnText() { var b = $('tLay'); if (b) b.textContent = 'Lớp: ' + curLayer; }
+function lyName(def, cb) {
+  dialog('<h3>' + (def ? 'Đổi tên lớp' : 'Thêm lớp mới') + '</h3><input id="lnN" value="' + esc(def || '') + '" placeholder="Tên lớp (ví dụ: NHA, RANH, TUONG RAO)" style="' + INP + '"><button id="lnOk" class="pri">' + (def ? 'Lưu' : 'Thêm lớp') + '</button><button id="lnNo">Hủy</button>');
+  $('lnNo').onclick = layerMgr;
+  $('lnOk').onclick = function () { var v = $('lnN').value.trim().slice(0, 40); if (!v) { toast('Chưa nhập tên lớp'); return; } if (v !== def && lyGet(v)) { toast('Đã có lớp tên này'); return; } cb(v); };
+}
+function layerMgr() {
+  lyEnsure(); var h = '<h3>Quản lý lớp</h3><div style="max-height:64vh;overflow:auto;-webkit-overflow-scrolling:touch">';
+  h += '<div style="font-size:12.5px;color:#9aa0b8;margin:2px 0 6px">LỚP BẢN VẼ (hình vẽ, nhà vẽ, chữ)</div>';
+  layers.forEach(function (l, i) {
+    h += '<div class="lyrow" style="display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #ffffff14">' +
+      '<button data-lv="' + i + '" title="Bật/tắt" style="width:38px;padding:8px 0">' + (l.on ? '&#128065;' : '&#8856;') + '</button>' +
+      '<button data-ll="' + i + '" title="Khóa" style="width:38px;padding:8px 0">' + (l.lock ? '&#128274;' : '&#128275;') + '</button>' +
+      '<input type="color" data-lc="' + i + '" value="' + l.c + '" style="width:34px;height:34px;border:0;padding:0;background:none">' +
+      '<button data-lu="' + i + '" style="flex:1;text-align:left;padding:8px;' + (l.n === curLayer ? 'border:2px solid var(--acc);background:#3b2f8f' : '') + '">' + (l.n === curLayer ? '&#9679; ' : '') + esc(l.n) + ' <small style="opacity:.7">(' + lyCount(l.n) + ')</small></button>' +
+      '<button data-le="' + i + '" style="width:38px;padding:8px 0">&#9998;</button>' +
+      (l.n === '0' ? '' : '<button data-ld="' + i + '" style="width:38px;padding:8px 0">&#128465;</button>') + '</div>';
+  });
+  h += '<div style="display:flex;gap:6px;margin:8px 0"><button id="lyAdd" class="pri" style="flex:1">+ Lớp mới</button><button id="lyAll" style="flex:1">Bật tất cả</button><button id="lyIso" style="flex:1">Chỉ lớp hiện hành</button></div>';
+  h += '<p style="font-size:12px;color:#9aa0b8;margin:0 0 10px">&#9679; = lớp hiện hành (hình vẽ mới nằm trong lớp này). Chạm tên lớp để chọn làm hiện hành. Lớp khóa vẫn hiện nhưng không chọn/sửa được. Hình không đặt màu riêng sẽ lấy màu theo lớp.</p>';
+  h += '<div style="font-size:12.5px;color:#9aa0b8;margin:10px 0 4px">LỚP HỆ THỐNG</div>';
+  [['parcel', 'Thửa đất'], ['label', 'Số thửa + tên chủ'], ['pins', 'Ghim vướng mắc'], ['bld', 'Lớp nhà (' + blds.length + ')'], ['ranh', 'Ranh thu hồi / phần thu hồi']].forEach(function (a) {
+    var on = a[0] === 'bld' ? bldOn : a[0] === 'ranh' ? cutMode !== 'off' : lyr[a[0]];
+    h += '<label style="display:flex;align-items:center;gap:10px;padding:7px 0"><input type="checkbox" data-sy="' + a[0] + '"' + (on ? ' checked' : '') + ' style="width:20px;height:20px"> ' + a[1] + '</label>';
+  });
+  if (dxf) {
+    var ks = Object.keys(dxf.layers).sort();
+    h += '<div style="font-size:12.5px;color:#9aa0b8;margin:12px 0 4px">LỚP BẢN VẼ NỀN – ' + esc(dxf.name || 'DXF') + ' (' + ks.length + ')</div><div style="display:flex;gap:6px;margin-bottom:6px"><button id="dxOn" style="flex:1">Bật hết</button><button id="dxOff" style="flex:1">Tắt hết</button></div>';
+    ks.forEach(function (k, i) { var ly = dxf.layers[k]; h += '<label style="display:flex;align-items:center;gap:10px;padding:6px 0"><input type="checkbox" data-dx="' + esc(k) + '"' + (ly.on ? ' checked' : '') + ' style="width:20px;height:20px"><span style="width:14px;height:14px;border-radius:3px;background:' + esc(ly.c || '#888') + ';display:inline-block"></span><span style="flex:1;word-break:break-all">' + esc(k) + '</span><small style="opacity:.6">' + (ly.L ? ly.L.length : 0) + '</small></label>'; });
+  }
+  h += '</div><button id="lyClose" class="pri" style="margin-top:8px">Xong</button>';
+  dialog(h); var q = function (a) { return Array.prototype.slice.call($('dBody').querySelectorAll(a)); };
+  q('[data-lv]').forEach(function (b) { b.onclick = function () { var l = layers[+b.getAttribute('data-lv')]; l.on = !l.on; lyTouch(); layerMgr(); }; });
+  q('[data-ll]').forEach(function (b) { b.onclick = function () { var l = layers[+b.getAttribute('data-ll')]; l.lock = !l.lock; if (selShape && (selShape.layer || '0') === l.n && l.lock) { selShape = null; hideSheet(); } lyTouch(); layerMgr(); }; });
+  q('[data-lc]').forEach(function (b) { b.onchange = function () { layers[+b.getAttribute('data-lc')].c = b.value; lyTouch(); }; });
+  q('[data-lu]').forEach(function (b) { b.onclick = function () { curLayer = layers[+b.getAttribute('data-lu')].n; lySave(); lyBtnText(); layerMgr(); }; });
+  q('[data-le]').forEach(function (b) { b.onclick = function () { var l = layers[+b.getAttribute('data-le')], old = l.n; lyName(old, function (v) { if (v !== old) { shapes.forEach(function (sh) { if ((sh.layer || '0') === old) { sh.layer = v; sh._d = ++dirtySeq; } }); if (curLayer === old) curLayer = v; l.n = v; kvSet('shapes', shapes); schedulePush(); } lyTouch(); lyBtnText(); layerMgr(); }); }; });
+  q('[data-ld]').forEach(function (b) {
+    b.onclick = function () {
+      var i = +b.getAttribute('data-ld'), l = layers[i], c = lyCount(l.n);
+      if (!confirm('Xóa lớp "' + l.n + '"' + (c ? ' và ' + c + ' đối tượng trong lớp?\n(Bấm Hủy để giữ lại, rồi chuyển đối tượng sang lớp khác trước)' : '?'))) return;
+      var rm = shapes.filter(function (sh) { return (sh.layer || '0') === l.n; });
+      rm.forEach(function (sh) { tomb.push({ kind: 'shape', id: sh.id }); }); shapes = shapes.filter(function (sh) { return (sh.layer || '0') !== l.n; });
+      layers.splice(i, 1); if (curLayer === l.n) curLayer = '0'; selShape = null; kvSet('shapes', shapes); kvSet('tomb', tomb); schedulePush(); lyTouch(); lyBtnText(); layerMgr();
+    };
+  });
+  $('lyAdd').onclick = function () { lyName('', function (v) { layers.push({ n: v, c: LY_COL[layers.length % LY_COL.length], on: true, lock: false }); curLayer = v; lyTouch(); lyBtnText(); layerMgr(); }); };
+  $('lyAll').onclick = function () { layers.forEach(function (l) { l.on = true; }); lyr.parcel = lyr.label = lyr.pins = true; lyTouch(); layerMgr(); };
+  $('lyIso').onclick = function () { layers.forEach(function (l) { l.on = l.n === curLayer; }); lyTouch(); layerMgr(); };
+  q('[data-sy]').forEach(function (b) {
+    b.onchange = function () { var k = b.getAttribute('data-sy'); if (k === 'bld') bldOn = b.checked; else if (k === 'ranh') cutMode = b.checked ? 'on' : 'off'; else lyr[k] = b.checked; if (!lyr.parcel) { sel = null; hideSheet(); } lyTouch(); };
+  });
+  q('[data-dx]').forEach(function (b) { b.onchange = function () { var k = b.getAttribute('data-dx'); dxf.layers[k].on = b.checked; dxfOff = dxfOff.filter(function (x) { return x !== k; }); if (!b.checked) dxfOff.push(k); lyTouch(); }; });
+  if ($('dxOn')) { $('dxOn').onclick = function () { Object.keys(dxf.layers).forEach(function (k) { dxf.layers[k].on = true; }); dxfOff = []; lyTouch(); layerMgr(); }; $('dxOff').onclick = function () { dxfOff = Object.keys(dxf.layers); dxfApply(); lyTouch(); layerMgr(); }; }
+  $('lyClose').onclick = closeDlg;
+}
+$('mLayer').onclick = function () { $('menu').classList.add('hide'); layerMgr(); };
+$('tLay').onclick = layerMgr; lyBtnText();
+
+
+// ================================================================ ĐIỀU KHIỂN BẰNG GIỌNG NÓI (v53)
 // Kiến trúc: micro → nhận dạng (Web Speech API của trình duyệt) → bộ phân tích lệnh theo luật (chạy ngay trên máy, không AI/LLM, không server)
 // → hành động trên chính các hàm của app. Lệnh GHI dữ liệu luôn hỏi xác nhận; có nhật ký/hoàn tác. Không gửi dữ liệu hộ dân đi đâu.
 var VSR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2550,6 +2645,8 @@ function voParse(raw, rawFull) {
   if (has(/^(dong y|xac nhan|ok|oke|co|vang|u|chuan|duoc|thuc hien)$/)) return function () { voYes(); };
   if (has(/^(huy|khong|thoi|bo qua|dung|khong dong y|khong can)$/)) return function () { voNo(); };
   // 2. trợ giúp, đóng
+  if (has(/^(quan ly lop|mo lop|bang lop|layer|cac lop)$/)) return function () { voClose(); layerMgr(); };
+  if (m = s.match(/^(bat|hien|tat|an) lop (.+)$/)) { var lon = /^(bat|hien)$/.test(m[1]), lnm = m[2].trim(); return function () { var f = layers.filter(function (l) { return norm(l.n) === lnm || norm(l.n).indexOf(lnm) >= 0; })[0]; if (!f) { voErr('Không thấy lớp “' + lnm + '”'); return; } f.on = lon; lyTouch(); voSay((lon ? 'Đã bật lớp ' : 'Đã tắt lớp ') + f.n); }; }
   if (has(/\bve nha\b/)) return function () { voClose(); toolStart('house'); };
   if (has(/^(tro giup|huong dan|lenh|cac lenh|help|lam duoc gi)$/)) return function () { vHelp(true); voSay('Mời xem danh sách lệnh mẫu trên màn hình.', true); };
   if (has(/^(thoat|ket thuc|tat mic|tat giong noi|dong giong noi)$/)) return function () { voClose(); };
@@ -2691,7 +2788,7 @@ function vHelp(show) {
     ['Cập nhật (có xác nhận)', ['đánh dấu thửa 125 đã kiểm kê', 'đã họp dân', 'đã chi trả', 'đã bàn giao', 'ghi chú: chủ nhà vắng', 'hoàn tác']],
     ['Thông tin', ['thống kê', 'bao nhiêu thửa chưa kiểm kê', 'đọc thông tin', 'diện tích thu hồi']],
     ['Bản đồ', ['phóng to', 'thu nhỏ', 'xem toàn bộ', 'vị trí của tôi', 'chỉ đường', 'nền vệ tinh', 'nền đường phố', 'ẩn ranh thu hồi', 'hiện nhà', 'so sánh ảnh']],
-    ['Lọc', ['chỉ hiện chưa kiểm kê', 'ẩn đã bàn giao', 'hiện tất cả']], ['Khác', ['vẽ nhà', 'ghim vướng mắc', 'danh sách ghim', 'đóng']]];
+    ['Lọc', ['chỉ hiện chưa kiểm kê', 'ẩn đã bàn giao', 'hiện tất cả']], ['Khác', ['quản lý lớp', 'tắt lớp <tên>', 'vẽ nhà', 'ghim vướng mắc', 'danh sách ghim', 'đóng']]];
   h.innerHTML = ex.map(function (g) { return '<div><b>' + g[0] + '</b>' + g[1].map(function (t) { return '<span class="vx">' + esc(t) + '</span>'; }).join('') + '</div>'; }).join('') + '<small>Bấm vào một câu để chạy thử. Nói rõ số thửa / số tờ. Lệnh ghi dữ liệu luôn hỏi “đồng ý không?”.</small>';
   Array.prototype.forEach.call(h.querySelectorAll('.vx'), function (b) { b.onclick = function () { voRun([b.textContent]); }; });
 }
