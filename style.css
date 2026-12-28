@@ -62,6 +62,7 @@ select{width:100%;padding:11px;border-radius:10px;border:0;background:#ffffff14;
 .mrow button.on{border-color:var(--acc);background:#3b2f8f}
 .snap{display:block;margin:8px 2px 0;font-size:12.5px;color:var(--mut)}
 body.tl #fab{bottom:calc(env(safe-area-inset-bottom) + 150px)}
+body.thouse #fab{bottom:calc(env(safe-area-inset-bottom) + 200px)}
 
 .popt{display:flex;flex-direction:column;gap:4px;margin-top:8px;font-size:13px;color:var(--mut)}
 .thumbs img.geo{outline:2px solid #22c55e}
@@ -128,16 +129,9 @@ body:not(.cmp) .cmpLb{display:none}
 #vHelp{max-height:30vh;overflow:auto}
 
 /* đo bằng camera */
-#cam{position:fixed;inset:0;z-index:12;background:#000;touch-action:none}
-#cam.hide{display:none}
-#camCv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
-#camTop{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;background:linear-gradient(#000c,#0000)}
-#camHint{flex:1;font-size:14px;font-weight:600;text-shadow:0 1px 3px #000}
-#camBot{position:absolute;left:0;right:0;bottom:0;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px);background:linear-gradient(#0000,#000d 18%);display:flex;flex-direction:column;gap:6px}
-#camRes{display:none;max-height:26vh;overflow:auto;background:#1e1b3aee;border-radius:12px;padding:8px 10px;font-size:14px}
-#camRes small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
-.cr{padding:3px 0}.cw{color:#fbbf24;font-size:12.5px;padding:3px 0}
-.cbar{display:flex;gap:6px}
-.cbar button{flex:1;padding:9px 4px;font-size:12.5px;border-radius:10px}
-.cbar button.on{background:var(--acc)}
-.cbar button:disabled{opacity:.4}
+
+body.thouse .mrow [data-m]:not([data-m="house"]){display:none}
+body.thouse .snap{display:none}
+#hRow button{font-size:13.5px}
+body.thouse #mbar .mrow button{flex:1 0 15%;padding:10px 2px}
+body.thouse #hPt{flex:2 0 38%!important}
