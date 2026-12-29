@@ -135,3 +135,13 @@ body.thouse .snap{display:none}
 #hRow button{font-size:13.5px}
 body.thouse #mbar .mrow button{flex:1 0 15%;padding:10px 2px}
 body.thouse #hPt{flex:2 0 38%!important}
+
+#ebar{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:7;background:var(--panel);border-radius:16px;padding:8px 10px;box-shadow:0 6px 24px #000b}
+#eHud{min-height:20px;margin:0 2px 4px;font-size:13.5px;line-height:1.35}
+.estrip{display:flex;gap:6px;overflow-x:auto;padding:3px 0;-webkit-overflow-scrolling:touch;align-items:center}
+.estrip button{flex:0 0 auto;padding:9px 12px;font-size:14px;border:2px solid transparent;white-space:nowrap}
+.estrip button.on,.erow button.on{border-color:var(--acc);background:#3b2f8f}
+.elab{flex:0 0 auto;font-size:12px;color:var(--mut);padding:0 2px}
+.erow{display:flex;gap:6px;margin-top:4px}
+.erow button{flex:1 1 0;min-width:0;padding:10px 2px;font-size:13.5px;border:2px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.ted #fab{bottom:calc(env(safe-area-inset-bottom) + 236px)}

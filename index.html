@@ -59,6 +59,14 @@
   <label class="snap"><input type="checkbox" id="tSnap"> Hút vào đỉnh thửa</label>
 </div>
 
+<div id="ebar" class="hide">
+  <div id="eHud"></div>
+  <div class="estrip"><button data-e="sel" class="on">Chọn</button><button data-e="box">Khung</button><button data-e="del">Xóa</button><button data-e="move">Di chuyển</button><button data-e="copy">Sao chép</button><button data-e="rot">Xoay</button><button data-e="scale">Tỉ lệ</button><button data-e="off">Offset</button><button data-e="trim">Cắt</button><button data-e="join">Nối</button><button data-e="vtx">Sửa đỉnh</button><button data-e="lay">Đổi layer</button></div>
+  <div class="estrip"><span class="elab">Vẽ</span><button data-e="line">Đoạn thẳng</button><button data-e="pl">Polyline</button><button data-e="rect">Chữ nhật</button><button data-e="circ">Tròn</button><button data-e="text">Chữ</button></div>
+  <div class="estrip" id="eCtx" style="display:none"></div>
+  <div class="erow"><button id="eUn">&#8630;</button><button id="eRe">&#8631;</button><button id="eCross">&#127919;</button><button id="eFix" class="pri" style="display:none">&#128205; Chốt</button><button id="eOrt">&#8869;</button><button id="eLay" style="flex:2">Layer: 0</button><button id="eSave" class="pri">&#128190;</button><button id="eX">&#10005;</button></div>
+</div>
+
 <section id="sheet" class="hide">
   <div class="grab" id="sClose"></div>
   <div id="sBody"></div>
@@ -76,12 +84,17 @@
     <button class="tile wide pri" id="mSend"><i>&#128228;</i><span>Gửi kết quả về máy tính</span></button>
     <div class="msec">Bản vẽ &amp; bản đồ</div>
     <div class="mgrid">
-      <button class="tile" id="mCut"><i>&#128208;</i><span>Tính thu hồi từ bản vẽ</span></button>
-      <button class="tile" id="mHouse"><i>&#127968;</i><span>Vẽ nhà (tâm ngắm)</span></button>
+      <button class="tile wide pri" id="mEdit"><i>&#9999;</i><span>Sửa bản vẽ trực tiếp (như AutoCAD)</span></button>
       <button class="tile" id="mDxf"><i>&#128506;</i><span>Mở DXF / DWG / DGN</span></button>
+      <button class="tile" id="mLayer"><i>&#128218;</i><span>Quản lý lớp (Layer)</span></button>
+      <button class="tile" id="mHouse"><i>&#127968;</i><span>Vẽ nhà (tâm ngắm)</span></button>
       <button class="tile" id="mView"><i>&#128065;</i><span>Bản vẽ gốc / bản đồ nền</span></button>
       <button class="tile" id="mCmp"><i>&#8660;</i><span>So sánh bản đồ</span></button>
-      <button class="tile" id="mLayer"><i>&#128218;</i><span>Quản lý lớp (Layer)</span></button>
+    </div>
+    <div class="msec">Thu hồi đất (chức năng riêng)</div>
+    <div class="mgrid">
+      <button class="tile wide pri" id="mCut"><i>&#128208;</i><span>Tính thu hồi từ bản vẽ</span></button>
+      <button class="tile" id="mBuildP"><i>&#128295;</i><span>Dựng thửa từ layer bản vẽ</span></button>
       <button class="tile" id="mBld"><i>&#127968;</i><span>Lớp nhà</span></button>
       <button class="tile" id="mCm"><i>&#129517;</i><span>Kinh tuyến trục (tỉnh)</span></button>
     </div>
