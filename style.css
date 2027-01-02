@@ -154,3 +154,68 @@ body.ted #fab{bottom:calc(env(safe-area-inset-bottom) + 270px)}
 .sh{font-size:12px;color:#9aa0b8;margin:10px 0 4px}
 .eseg{display:flex;gap:6px}.eseg button{flex:1;padding:10px 4px}.eseg button.on{background:#3b2f8f;color:#fff}
 [data-st].on{background:#3b2f8f;border-color:var(--acc)}
+
+/* ===== v63: hiệu ứng động cho hộp thoại (kiểu kính tối + vệt sáng neon) ===== */
+@keyframes dBack{from{opacity:0}to{opacity:1}}
+@keyframes dPop{from{opacity:0;transform:translateY(46px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes dIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes dFlow{from{background-position:0 0,0 0}to{background-position:600px 0,0 0}}
+@keyframes dShine{0%{transform:translateX(-130%) skewX(-18deg)}55%,100%{transform:translateX(330%) skewX(-18deg)}}
+@keyframes dStreakT{0%{left:-40%}100%{left:100%}}
+@keyframes dStreakB{0%{left:100%}100%{left:-40%}}
+@keyframes dCheck{0%{transform:scale(.4)}60%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes dGlow{0%,100%{box-shadow:0 0 0 0 #7c5cff00}50%{box-shadow:0 0 14px 1px #7c5cff55}}
+#dlg,#menu{-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);animation:dBack .22s ease-out}
+#dlg .mbox,#menu .mbox{
+  background:linear-gradient(90deg,#7c5cff,#ff4fa3,#ffb020,#ff4fa3,#7c5cff) 0 0/600px 3px repeat-x,linear-gradient(180deg,#231f47,#16142f);
+  border:1px solid #ffffff1c;border-bottom:0;box-shadow:0 -12px 44px #000b,0 0 34px #7c5cff26;
+  animation:dPop .36s cubic-bezier(.2,.9,.25,1.08),dFlow 5s linear infinite}
+#dlg .mbox h3{background:linear-gradient(90deg,#fff,#c4b5fd);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+#dBody>*{animation:dIn .4s cubic-bezier(.2,.8,.25,1) both}
+#dBody>*:nth-child(2){animation-delay:.04s}#dBody>*:nth-child(3){animation-delay:.08s}#dBody>*:nth-child(4){animation-delay:.12s}
+#dBody>*:nth-child(5){animation-delay:.16s}#dBody>*:nth-child(6){animation-delay:.2s}#dBody>*:nth-child(n+7){animation-delay:.24s}
+#dBody.re>*{animation:none}
+.mbox button{transition:transform .12s,filter .12s,background .2s}
+.mbox button:active{transform:scale(.96)}
+.mbox .pri,.mbox .dng{position:relative;overflow:hidden}
+.mbox .pri{background:linear-gradient(135deg,#7c5cff,#5b8cff);box-shadow:0 4px 16px #7c5cff55}
+.mbox .dng{background:linear-gradient(135deg,#ef4444,#b91c1c);box-shadow:0 4px 16px #ef444455}
+.mbox .pri::after,.mbox .dng::after{content:'';position:absolute;top:0;left:0;width:34%;height:100%;background:linear-gradient(100deg,transparent,#ffffff59,transparent);animation:dShine 2.8s ease-in-out infinite;pointer-events:none}
+#dBody button.on,.etool.on{position:relative;overflow:hidden}
+#dBody button.on::before,#dBody button.on::after,.etool.on::before,.etool.on::after{content:'';position:absolute;width:40%;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,#ff4fa3,#ffb020,transparent);pointer-events:none}
+#dBody button.on::before,.etool.on::before{top:0;animation:dStreakT 2.2s linear infinite}
+#dBody button.on::after,.etool.on::after{bottom:0;animation:dStreakB 2.2s linear infinite;animation-delay:-.9s}
+#dBody button.on,.etool.on{animation:dGlow 2.4s ease-in-out infinite}
+#dBody input[type=checkbox]{accent-color:#ff4fa3}
+#dBody input[type=checkbox]:checked{animation:dCheck .3s}
+#menu:not(.hide) .tile{animation:dIn .38s cubic-bezier(.2,.8,.25,1) both}
+#menu .tile:nth-child(2){animation-delay:.03s}#menu .tile:nth-child(3){animation-delay:.06s}#menu .tile:nth-child(4){animation-delay:.09s}
+#menu .tile:nth-child(5){animation-delay:.12s}#menu .tile:nth-child(6){animation-delay:.15s}#menu .tile:nth-child(n+7){animation-delay:.18s}
+@media (prefers-reduced-motion:reduce){#dlg,#menu,#dlg .mbox,#menu .mbox,#dBody>*,.mbox .pri::after,.mbox .dng::after,#dBody button.on,.etool.on,#dBody button.on::before,#dBody button.on::after,.etool.on::before,.etool.on::after{animation:none!important}}
+
+/* ===== v64: quả địa cầu 3D + màn hình khởi động ===== */
+#globe{position:fixed;inset:0;z-index:15;background:#010206;touch-action:none;animation:dBack .35s ease-out}
+#gcv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#gTop{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 10px);display:flex;gap:12px;align-items:center;pointer-events:none}
+#gTop>*{pointer-events:auto}
+#gTitle{display:flex;flex-direction:column;text-shadow:0 1px 6px #000}
+#gTitle b{font-size:17px}#gTitle small{color:#b6bdd8;font-size:12px}
+#gSide{position:absolute;right:12px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:10px}
+.gb{width:48px;height:48px;padding:0;border-radius:50%;display:grid;place-items:center;color:#e8eaf6;background:rgba(28,26,58,.62);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid #ffffff26;box-shadow:0 4px 16px #0009}
+.gb:active{transform:scale(.92);background:rgba(124,92,255,.7)}
+.gi{display:block;width:24px;height:24px}.gi svg{width:24px;height:24px;display:block;transition:transform .15s linear}
+#gHud{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 22px);display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 18px;border-radius:22px;background:rgba(28,26,58,.62);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid #ffffff22;font-size:13px;white-space:nowrap}
+#gHud span{color:#b6bdd8;font-size:12px}
+body.gopen #fab,body.gopen #mbar,body.gopen #ebar{display:none!important}
+#splash{position:fixed;inset:0;z-index:60;background:#010206;transition:opacity .65s ease,transform .65s ease}
+#splash.out{opacity:0;transform:scale(1.08);pointer-events:none}
+#spcv{position:absolute;inset:0;width:100%;height:100%}
+#spBox{position:absolute;left:0;right:0;top:5%;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;text-shadow:0 2px 14px #000}
+#spBox img{width:84px;height:84px;border-radius:22px;box-shadow:0 0 40px #3b82f6aa;animation:spPulse 2.4s ease-in-out infinite}
+#spBox b{font-size:30px;letter-spacing:.3px;margin-top:6px}
+#spBox span{color:#b6bdd8;font-size:15px}
+.spbar{width:150px;height:3px;border-radius:3px;background:#ffffff26;overflow:hidden;margin-top:10px;position:relative}
+.spbar::after{content:'';position:absolute;inset:0;width:40%;background:linear-gradient(90deg,#7c5cff,#38bdf8);animation:spLoad 1.3s ease-in-out infinite}
+@keyframes spPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+@keyframes spLoad{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){#spBox img,.spbar::after{animation:none!important}}

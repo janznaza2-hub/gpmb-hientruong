@@ -41,6 +41,7 @@
   <div class="vopt"><label><input type="checkbox" id="vSpk"> Đọc kết quả</label><label><input type="checkbox" id="vHf"> Nghe liên tục</label></div>
 </div>
 <div id="fab">
+  <button id="bGlobe" class="fb" aria-label="Quả địa cầu 3D">&#127760;</button>
   <button id="bVoice" class="fb" aria-label="Điều khiển bằng giọng nói">&#127908;</button>
   <button id="bLoc" class="fb" aria-label="Vị trí của tôi">&#9737;</button>
   <button id="bFit" class="fb" aria-label="Xem toàn bộ">&#9974;</button>
@@ -88,6 +89,7 @@
       <button class="tile" id="mDxf"><i>&#128506;</i><span>Mở DXF / DWG / DGN</span></button>
       <button class="tile" id="mLayer"><i>&#128218;</i><span>Quản lý lớp (Layer)</span></button>
       <button class="tile" id="mHouse"><i>&#127968;</i><span>Vẽ nhà (tâm ngắm)</span></button>
+      <button class="tile wide" id="mGlobe"><i>&#127760;</i><span>Quả địa cầu 3D</span></button>
       <button class="tile" id="mView"><i>&#128065;</i><span>Bản vẽ gốc / bản đồ nền</span></button>
       <button class="tile" id="mCmp"><i>&#8660;</i><span>So sánh bản đồ</span></button>
     </div>
@@ -113,6 +115,22 @@
     <input id="fLoad" type="file" accept=".json,.gpmb,application/json" hidden>
   </div>
 </div>
+
+<div id="globe" class="hide">
+  <canvas id="gcv"></canvas>
+  <div id="gTop"><button id="gBack" class="gb" aria-label="Quay lại"><span class="gi" data-i="back"></span></button><div id="gTitle"><b>Quả địa cầu 3D</b><small id="gSub">Vuốt xoay · chụm phóng to · chạm đúp bay tới</small></div></div>
+  <div id="gSide">
+    <button id="gMap" class="gb" aria-label="Vào bản đồ 2D tại đây"><span class="gi" data-i="map2d"></span></button>
+    <button id="gHomeB" class="gb" aria-label="Về vị trí làm việc"><span class="gi" data-i="home"></span></button>
+    <button id="gLocB" class="gb" aria-label="Vị trí của tôi"><span class="gi" data-i="loc"></span></button>
+    <button id="gComp" class="gb" aria-label="La bàn"><span id="gCompI" class="gi" data-i="comp"></span></button>
+    <button id="gTiltU" class="gb" aria-label="Nghiêng thêm"><span class="gi" data-i="tilt"></span></button>
+    <button id="gTiltD" class="gb" aria-label="Nghiêng bớt"><span class="gi" data-i="flat"></span></button>
+    <button id="gSrcB" class="gb" aria-label="Nguồn ảnh"><span class="gi" data-i="layers"></span></button>
+  </div>
+  <div id="gHud"></div>
+</div>
+<div id="splash"><canvas id="spcv"></canvas><div id="spBox"><img src="icon-180.png" alt=""><b>GPMB Hiện trường</b><span>Khám phá hiện trường trong 3D</span><i class="spbar"></i></div></div>
 
 <div id="dlg" class="hide"><div class="mbox" id="dBody"></div></div>
 <div id="toast"></div>
